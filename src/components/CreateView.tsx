@@ -82,20 +82,25 @@ export default function CreateView({ showToast, onPublished }: CreateViewProps) 
   };
 
   const handlePublish = async () => {
-    if (isGuest) {
-      requestSignIn();
-      return;
-    }
+    // The Guild offer first, for everyone: buying never needs an account.
     if (!isPro) {
       requestPro("create-upload");
+      return;
+    }
+    // Publishing does: the work appears publicly under the member's artist
+    // profile, which is account-specific (guideline 5.1.1(v) allows this).
+    if (isGuest) {
+      requestSignIn();
       return;
     }
     if (!canPublish) return;
     setBusy(true);
     try {
       const imageUrl = imageFile ? await uploadArtworkImage(imageFile) : null;
+      const meta = (user?.user_metadata ?? {}) as { full_name?: string; name?: string };
+      // Never fall back to the email address: it would be shown publicly.
       const authorName =
-        profile?.full_name ?? user?.email?.split("@")[0] ?? "Artist";
+        profile?.full_name?.trim() || meta.full_name?.trim() || meta.name?.trim() || "Artist";
       const artistId = await ensureArtistForUser(authorName);
       if (artistId && forSale) {
         await setArtistSellOptIn(artistId, true);
@@ -135,6 +140,9 @@ export default function CreateView({ showToast, onPublished }: CreateViewProps) 
   };
 
   if (isGuest || !isPro) {
+    // Not a member yet → the Guild offer (no sign-in first).
+    // A member browsing as a guest → a free account, needed only to publish.
+    const needsAccountOnly = isPro && isGuest;
     return (
       <div className={screenScrollClass}>
         <div className={screenContentClass}>
@@ -146,16 +154,19 @@ export default function CreateView({ showToast, onPublished }: CreateViewProps) 
           </h1>
           <div className="mt-8 rounded-2xl border border-accent/30 bg-accent/10 p-5">
             <h2 className="font-serif text-xl text-white">
-              {WORLD.explorersGuild} only
+              {needsAccountOnly
+                ? "Create a free account to publish"
+                : `${WORLD.explorersGuild} only`}
             </h2>
             <p className="mt-2 text-sm leading-relaxed text-white/60">
-              Uploading artwork is a Guild benefit. Subscribe to submit originals
-              for admin review, then contact us if you need help.
+              {needsAccountOnly
+                ? "Your Guild membership is active. Published work appears under your artist name, so publishing needs a free Narsil account."
+                : "Uploading artwork is a Guild benefit. Subscribe to submit originals for admin review, then contact us if you need help."}
             </p>
             <button
               type="button"
               onClick={() => {
-                if (isGuest) {
+                if (needsAccountOnly) {
                   requestSignIn();
                   return;
                 }
@@ -163,17 +174,15 @@ export default function CreateView({ showToast, onPublished }: CreateViewProps) 
               }}
               className="mt-5 w-full rounded-full bg-accent py-3.5 text-sm font-semibold text-ink"
             >
-              {isGuest ? "Sign in to continue" : `Join ${WORLD.explorersGuild}`}
+              {needsAccountOnly ? "Create a free account" : `Join ${WORLD.explorersGuild}`}
             </button>
-            {!isGuest && (
-              <button
-                type="button"
-                onClick={() => setContactOpen(true)}
-                className="mt-3 w-full rounded-full border border-white/15 py-3 text-sm text-white/70"
-              >
-                Contact admin
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setContactOpen(true)}
+              className="mt-3 w-full rounded-full border border-white/15 py-3 text-sm text-white/70"
+            >
+              Contact admin
+            </button>
           </div>
           <ContactAdminSheet
             open={contactOpen}

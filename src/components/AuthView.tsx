@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { motion } from "framer-motion";
 import {
+  signInWithApple,
   signInWithEmail,
   signUpWithEmail,
   signInWithProvider,
-  type OAuthProvider,
 } from "@/lib/auth";
+import { openLegal } from "@/lib/legal";
 import { GoogleGlyph, AppleGlyph, CloseIcon } from "./Icons";
 import BrandMark from "./BrandMark";
 
@@ -51,11 +52,27 @@ export default function AuthView({ onClose }: AuthViewProps) {
     }
   };
 
-  const oauth = async (provider: OAuthProvider) => {
+  const apple = async () => {
+    if (busy) return;
+    setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      await signInWithProvider(provider);
+      // Native sheet on iOS: the session exists as soon as this resolves.
+      const { completed } = await signInWithApple();
+      if (completed) onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Sign-in failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const google = async () => {
+    setError(null);
+    setNotice(null);
+    try {
+      await signInWithProvider("google");
       // Native flow resolves via the deep-link listener; web redirects away.
     } catch (err) {
       setError(err instanceof Error ? err.message : "Sign-in failed.");
@@ -90,20 +107,24 @@ export default function AuthView({ onClose }: AuthViewProps) {
         {mode === "signin" ? "Welcome back" : "Create your account"}
       </h1>
       <p className="mt-2 text-sm leading-relaxed text-white/55">
-        Sync your saved art, likes, and follows across your devices.
+        Optional. Sync your saved art, likes, follows and Guild membership
+        across your devices. You can keep exploring as a guest.
       </p>
 
       {/* OAuth */}
       <div className="mt-8 space-y-3">
+        {/* Apple's HIG: a custom Sign in with Apple button must be black or
+            white (white on dark backgrounds) with a matching logo and title. */}
         <button
-          onClick={() => oauth("apple")}
-          className="flex w-full items-center justify-center gap-2.5 rounded-full bg-accent py-3.5 text-sm font-semibold text-ink transition-transform active:scale-[0.98]"
+          onClick={() => void apple()}
+          disabled={busy}
+          className="flex w-full items-center justify-center gap-2.5 rounded-full bg-white py-3.5 text-sm font-semibold text-black transition-transform active:scale-[0.98] disabled:opacity-60"
         >
           <AppleGlyph className="h-[18px] w-[18px] -mt-0.5" />
           Continue with Apple
         </button>
         <button
-          onClick={() => oauth("google")}
+          onClick={() => void google()}
           className="flex w-full items-center justify-center gap-2.5 rounded-full border border-white/15 bg-white/5 py-3.5 text-sm font-medium text-white transition-colors hover:bg-white/10"
         >
           <GoogleGlyph className="h-[18px] w-[18px]" />
@@ -190,8 +211,23 @@ export default function AuthView({ onClose }: AuthViewProps) {
       </button>
 
       <p className="mt-auto pt-8 text-center text-[11px] leading-relaxed text-white/50">
-        By continuing you agree to Narsil&apos;s Terms and acknowledge our
-        Privacy Policy.
+        By continuing you agree to Narsil&apos;s{" "}
+        <button
+          type="button"
+          onClick={() => void openLegal("terms")}
+          className="underline underline-offset-2"
+        >
+          Terms of Use
+        </button>{" "}
+        and acknowledge our{" "}
+        <button
+          type="button"
+          onClick={() => void openLegal("privacy")}
+          className="underline underline-offset-2"
+        >
+          Privacy Policy
+        </button>
+        .
       </p>
     </motion.div>
   );

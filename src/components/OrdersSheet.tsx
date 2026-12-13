@@ -106,7 +106,7 @@ export default function OrdersSheet({ open, onClose }: OrdersSheetProps) {
             </div>
 
             <div className="flex items-center justify-between px-6 pt-2">
-              <h2 className="font-serif text-xl text-white">Canvas orders</h2>
+              <h2 className="font-serif text-xl text-white">Print orders</h2>
               <button
                 onClick={onClose}
                 aria-label="Close"

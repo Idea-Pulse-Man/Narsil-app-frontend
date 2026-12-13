@@ -40,8 +40,8 @@
           },
           "localizations" : [
             {
-              "description" : "Endless quiz, full-res downloads, 20% off canvas",
-              "displayName" : "Narsil Pro Monthly",
+              "description" : "Endless quiz, every trial, full-res downloads, uploads",
+              "displayName" : "Explorer's Guild Monthly",
               "locale" : "en_US"
             }
           ],
@@ -69,8 +69,8 @@
           },
           "localizations" : [
             {
-              "description" : "Endless quiz, full-res downloads, 20% off canvas",
-              "displayName" : "Narsil Pro Annual",
+              "description" : "Endless quiz, every trial, full-res downloads, uploads",
+              "displayName" : "Explorer's Guild Annual",
               "locale" : "en_US"
             }
           ],

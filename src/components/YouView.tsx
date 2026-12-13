@@ -22,6 +22,8 @@ import AddressManager from "./AddressManager";
 import ContactAdminSheet from "./ContactAdminSheet";
 import DeleteAccountSheet from "./DeleteAccountSheet";
 import { enablePush, pushPermission, type PushPermission } from "@/lib/push";
+import { openLegal } from "@/lib/legal";
+import { isTelemetryEnabled, setTelemetryEnabled } from "@/lib/telemetry";
 import NewsSheet from "./NewsSheet";
 import OrdersSheet from "./OrdersSheet";
 import ProStatusSheet from "./ProStatusSheet";
@@ -90,6 +92,7 @@ export default function YouView({
   const [contactOpen, setContactOpen] = useState(false);
   const [newsOpen, setNewsOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [usageData, setUsageData] = useState(isTelemetryEnabled);
   const [push, setPush] = useState<PushPermission>("unsupported");
   useEffect(() => {
     void pushPermission().then(setPush).catch(() => setPush("unsupported"));
@@ -129,41 +132,21 @@ export default function YouView({
     showToast("Quiz streak reset");
   };
 
-  const openAddresses = () => {
-    if (isGuest) {
-      onSignIn();
-      return;
-    }
-    setAddressOpen(true);
-  };
+  // Guests can order prints without an account, so they can see their orders
+  // and saved addresses too (both belong to their guest session).
+  const openAddresses = () => setAddressOpen(true);
+  const openOrders = () => setOrdersOpen(true);
 
-  const openOrders = () => {
-    if (isGuest) {
-      onSignIn();
-      return;
-    }
-    setOrdersOpen(true);
-  };
-
-  const openContact = () => {
-    if (isGuest) {
-      onSignIn();
-      return;
-    }
-    setContactOpen(true);
-  };
+  // Everyone can reach support — guests included (guideline 1.5).
+  const openContact = () => setContactOpen(true);
 
   /**
-   * Members get their status; everyone else gets the offer. Guests are sent to
-   * sign-in first — the entitlement binds to a real account, and an anonymous
-   * session is discarded on reinstall, which would leave someone paying Apple
-   * for an account that no longer exists.
+   * Subscribers get their status; everyone else — guests included — gets the
+   * offer directly. No sign-in first: Apple rejected that under 5.1.1(v). A
+   * guest's purchase lives on their Apple Account and follows them into an
+   * account if they ever create one (see syncEntitlements).
    */
   const openPro = () => {
-    if (isGuest) {
-      onSignIn();
-      return;
-    }
     if (isPro) {
       setProOpen(true);
       return;
@@ -270,7 +253,7 @@ export default function YouView({
               {displayName}
             </h1>
             <p className="mt-1.5 truncate text-sm text-white/55">
-              {isGuest ? "Narsil member · v1.0 preview" : email}
+              {isGuest ? "Browsing as a guest" : email}
             </p>
           </div>
         </div>
@@ -286,7 +269,7 @@ export default function YouView({
                 Sign in or create an account
               </span>
               <span className="mt-0.5 block text-xs text-white/50">
-                Sync your vault across devices
+                Optional — sync your vault and Guild membership across devices
               </span>
             </span>
             <span className="text-white/50">›</span>
@@ -463,6 +446,7 @@ export default function YouView({
             accent={!isPro}
           />
           <Row label="Terms of Service" onClick={onOpenTerms} />
+          <Row label="Privacy Policy" onClick={() => void openLegal("privacy")} />
           <Row
             label="News"
             hint="Updates from Narsil"
@@ -480,6 +464,20 @@ export default function YouView({
               onClick={() => void handleNotifications()}
             />
           )}
+          <Row
+            label="Share anonymous usage data"
+            hint={usageData ? "On" : "Off"}
+            onClick={() => {
+              const next = !usageData;
+              setTelemetryEnabled(next);
+              setUsageData(next);
+              showToast(
+                next
+                  ? "Thanks — anonymous usage data helps us improve Narsil"
+                  : "Usage data is off",
+              );
+            }}
+          />
           <Row label="Print orders" onClick={openOrders} />
           <Row label="Delivery addresses" onClick={openAddresses} />
           <Row label="Replay the tutorial" onClick={onRestartTutorial} />
@@ -494,13 +492,13 @@ export default function YouView({
           {!isGuest && (
             <Row label="Sign out" onClick={handleSignOut} destructive />
           )}
-          {!isGuest && (
-            <Row
-              label="Delete account"
-              onClick={() => setDeleteOpen(true)}
-              destructive
-            />
-          )}
+          {/* Guests have an automatically created account too, and Apple's
+              account-deletion rules cover those: they can erase it here. */}
+          <Row
+            label={isGuest ? "Delete my data" : "Delete account"}
+            onClick={() => setDeleteOpen(true)}
+            destructive
+          />
         </section>
 
         <p className="mt-6 text-center text-[11px] leading-relaxed text-white/50">
@@ -521,8 +519,30 @@ export default function YouView({
           , released into the public domain (CC0).
         </p>
 
-        <p className="mt-8 text-center text-[11px] leading-relaxed text-white/50">
-          Narsil v1.0 — a product preview.
+        <p className="mt-8 flex items-center justify-center gap-3 text-center text-[11px] leading-relaxed text-white/50">
+          <button
+            type="button"
+            onClick={() => void openLegal("privacy")}
+            className="underline-offset-2 hover:underline"
+          >
+            Privacy Policy
+          </button>
+          <span aria-hidden>·</span>
+          <button
+            type="button"
+            onClick={() => void openLegal("terms")}
+            className="underline-offset-2 hover:underline"
+          >
+            Terms of Use
+          </button>
+          <span aria-hidden>·</span>
+          <button
+            type="button"
+            onClick={() => void openLegal("support")}
+            className="underline-offset-2 hover:underline"
+          >
+            Support
+          </button>
         </p>
       </div>
 

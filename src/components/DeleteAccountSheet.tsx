@@ -26,7 +26,10 @@ export default function DeleteAccountSheet({
   onClose,
   showToast,
 }: DeleteAccountSheetProps) {
-  const { signOut, isPro } = useAppState();
+  const { signOut, isPro, isGuest } = useAppState();
+  // Guests have an automatically created account; Apple's deletion rules
+  // cover it too, so the same flow erases it — with words that fit.
+  const title = isGuest ? "Delete my data" : "Delete account";
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -54,7 +57,7 @@ export default function DeleteAccountSheet({
       await signOut();
       setTyped("");
       onClose();
-      showToast("Your account has been deleted");
+      showToast(isGuest ? "Your data has been deleted" : "Your account has been deleted");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not delete the account");
     } finally {
@@ -81,10 +84,10 @@ export default function DeleteAccountSheet({
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
-            aria-label="Delete account"
+            aria-label={title}
           >
             <header className="mb-4 flex items-start justify-between gap-4">
-              <h2 className="font-serif text-2xl leading-tight">Delete account</h2>
+              <h2 className="font-serif text-2xl leading-tight">{title}</h2>
               <button
                 type="button"
                 onClick={close}
@@ -96,12 +99,12 @@ export default function DeleteAccountSheet({
             </header>
 
             <p className="text-sm leading-relaxed text-white/75">
-              This permanently deletes your profile, saved and liked works,
-              comments, quiz progress, delivery addresses and any artwork you
-              uploaded. It can't be undone.
+              {isGuest
+                ? "This permanently deletes everything stored for this device's guest session: saved and liked works, follows, quiz progress and any messages you sent us. It can't be undone."
+                : "This permanently deletes your profile, saved and liked works, comments, quiz progress, delivery addresses and any artwork you uploaded. It can't be undone."}
             </p>
             <p className="mt-3 text-sm leading-relaxed text-white/55">
-              Records of canvas orders you've paid for are kept for our
+              Records of print orders you've paid for are kept for our
               accounts, without your name or address.
             </p>
 
@@ -141,7 +144,7 @@ export default function DeleteAccountSheet({
               disabled={busy || typed.trim().toUpperCase() !== CONFIRM_WORD}
               className="mt-5 w-full rounded-2xl bg-red-500/90 py-3.5 text-sm font-semibold text-white transition-colors hover:bg-red-500 disabled:opacity-40"
             >
-              {busy ? "Deleting…" : "Delete my account"}
+              {busy ? "Deleting…" : isGuest ? "Delete my data" : "Delete my account"}
             </button>
             <button
               type="button"

@@ -15,7 +15,7 @@
  * and Android, and the paywall renders an explanatory state instead of a buy
  * button. Narsil Pro is iOS-only by product decision, not by accident.
  */
-import { registerPlugin } from "@capacitor/core";
+import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 import { Capacitor } from "@capacitor/core";
 
 /** Product ids as configured in App Store Connect. */
@@ -54,10 +54,25 @@ export interface NarsilStoreKitPlugin {
     cancelled: boolean;
   }>;
   /**
-   * Re-read entitlements already attached to this Apple ID. Required by App
-   * Review — an app that sells a subscription must offer Restore Purchases.
+   * Re-read entitlements already attached to this Apple Account. Required by
+   * App Review — an app that sells a subscription must offer Restore
+   * Purchases. May show Apple's password prompt (it runs AppStore.sync()).
    */
   restore(): Promise<{ transactions: StoreTransaction[] }>;
+  /**
+   * The same entitlements without AppStore.sync(): never prompts, so it can
+   * run silently at launch and after sign-in. Older native builds don't have
+   * it — callers must treat UNIMPLEMENTED as "nothing found".
+   */
+  entitlements(): Promise<{ transactions: StoreTransaction[] }>;
+  /**
+   * Renewals and purchases completed outside the purchase sheet (Ask to Buy
+   * approvals, offer codes, the App Store's subscription page).
+   */
+  addListener(
+    eventName: "transactionUpdated",
+    listener: (transaction: StoreTransaction) => void,
+  ): Promise<PluginListenerHandle>;
 }
 
 const StoreKit = registerPlugin<NarsilStoreKitPlugin>("NarsilStoreKit");
@@ -100,15 +115,39 @@ export async function purchase(
   productId: ProProductId,
 ): Promise<StoreTransaction | null> {
   if (!isAvailable()) {
-    throw new Error("The Explorer's Guild is available on iPhone and iPad.");
+    throw new Error("The Explorer's Guild is available in the iPhone app.");
   }
   const { transaction, cancelled } = await StoreKit.purchase({ productId });
   return cancelled ? null : transaction;
 }
 
-/** Every entitlement Apple still recognises for the signed-in Apple ID. */
+/** Every entitlement Apple still recognises for the device's Apple Account. */
 export async function restore(): Promise<StoreTransaction[]> {
   if (!isAvailable()) return [];
   const { transactions } = await StoreKit.restore();
   return transactions;
+}
+
+/**
+ * The device's current subscription entitlements, read silently (no password
+ * prompt). Returns [] off-iOS, and on a native build that predates the
+ * `entitlements` method.
+ */
+export async function currentEntitlements(): Promise<StoreTransaction[]> {
+  if (!isAvailable()) return [];
+  try {
+    const { transactions } = await StoreKit.entitlements();
+    return transactions;
+  } catch (err) {
+    if (isPluginMissing(err)) return [];
+    throw err;
+  }
+}
+
+/** Subscribe to transactions that arrive outside the purchase sheet. */
+export async function onTransactionUpdated(
+  listener: (transaction: StoreTransaction) => void,
+): Promise<PluginListenerHandle | null> {
+  if (!isAvailable()) return null;
+  return StoreKit.addListener("transactionUpdated", listener);
 }

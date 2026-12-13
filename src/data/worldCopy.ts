@@ -67,13 +67,25 @@ export const WORLD = {
   extractFromArchive: "Extract from Archive",
 
   subscribePitch:
-    "Join The Explorer's Guild to access the Uncharted Archives and extract uncompressed Master Files.",
-
-  /** Guest tap on Discover — Guild membership is required. */
-  discoverGuildTitle: "Join the Guild to access",
-  discoverGuildLead:
-    "Discover is part of The Explorer's Guild. Join to browse ages, empires, and artists.",
+    "Join The Explorer's Guild for endless practice, every age and empire trial, and full-resolution Master Files.",
 } as const;
+
+/**
+ * Everything The Explorer's Guild unlocks — the ONE list shown on the paywall,
+ * the member status sheet and the onboarding finale, and the source for the
+ * App Store Connect subscription descriptions. Guideline 3.1.2(c): say exactly
+ * what the user gets. Keep it in sync with what the code actually gates:
+ *   - practice quiz beyond 5 questions   (QuizOverlay, "practice-quiz")
+ *   - age / empire trials beyond Egypt   (TopicQuizOverlay, "topic-quiz")
+ *   - high-resolution download           (DownloadSheet + backend 402)
+ *   - uploading in Create                (CreateView, "create-upload")
+ */
+export const GUILD_PERKS = [
+  `${WORLD.unchartedArchives}: endless practice quiz (free: 5 questions)`,
+  "Every age and empire trial, not just Ancient Egypt",
+  `${WORLD.masterFile} downloads: the museum's largest original image`,
+  "Submit your own artwork to the Gallery (with a free account)",
+] as const;
 
 export interface AppraisalRank {
   title: string;
@@ -120,7 +132,7 @@ export const APPRAISAL_RANKS: Record<number, AppraisalRank> = {
   7: {
     title: "Ascended to the Throne",
     message:
-      "Flawless perfection. The crown is yours. You rule the Explorer's Guild with absolute authority. Claim your treasure.",
+      "Flawless perfection. The crown is yours. You rule the Explorer's Guild with absolute authority.",
   },
 };
 

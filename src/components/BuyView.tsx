@@ -234,6 +234,15 @@ export default function BuyView({ showToast, active = true }: BuyViewProps) {
   const otherSource: BuySource = source === "museum" ? "freelance" : "museum";
   const otherCount = counts[otherSource];
 
+  // No approved freelance work yet → no Freelance tab, so the Gallery never
+  // advertises "living artists" it doesn't have (guideline 2.1(a)/2.3.1).
+  const showFreelance = (serverCounts.freelance ?? 0) > 0 || shop.freelance.length > 0;
+  useEffect(() => {
+    if (!showFreelance && serverCounts.freelance === 0 && source === "freelance") {
+      setSource("museum");
+    }
+  }, [showFreelance, serverCounts.freelance, source]);
+
   // Never claim a tab is empty while the catalogue is still arriving — the
   // grid shows skeletons until there's something real to say (see ArtFeed).
   const showSkeletonGrid = shopLoading && products.length === 0;
@@ -257,14 +266,16 @@ export default function BuyView({ showToast, active = true }: BuyViewProps) {
           Own the art
         </h1>
         <p className="mt-3 max-w-[22rem] text-[13px] leading-relaxed text-white/55">
-          Narsil is free to browse. If a piece moves you, buying a canvas print
-          helps support the museum and the living artists who share their work
-          here.
+          Narsil is free to browse. If a piece moves you, a canvas print brings
+          it home and helps support Narsil
+          {showFreelance ? " and the artists who share their work here" : ""}.
+          Prints ship within the US.
         </p>
 
         {/* Museum Art / Freelance segmented control. The indicator is a single
             pill translated between two equal-width cells, so it slides instead
-            of popping between tabs. */}
+            of popping between tabs. Hidden while there is no freelance work. */}
+        {showFreelance && (
         <div className="relative mt-6 grid grid-cols-2 rounded-full border border-white/10 bg-white/5 p-1">
           <motion.span
             aria-hidden
@@ -303,6 +314,7 @@ export default function BuyView({ showToast, active = true }: BuyViewProps) {
             );
           })}
         </div>
+        )}
 
         {showSkeletonGrid ? (
           <div

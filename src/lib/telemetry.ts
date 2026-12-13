@@ -82,7 +82,33 @@ function flush(useKeepalive = false): void {
   });
 }
 
+/**
+ * Profile → "Share anonymous usage data". On by default; turning it off stops
+ * every event and error report immediately (guideline 5.1.1(ii): users must be
+ * able to withdraw consent to data collection, even anonymous).
+ */
+const OPT_OUT_KEY = "narsil.telemetry.optOut";
+
+export function isTelemetryEnabled(): boolean {
+  try {
+    return localStorage.getItem(OPT_OUT_KEY) !== "1";
+  } catch {
+    return true;
+  }
+}
+
+export function setTelemetryEnabled(enabled: boolean): void {
+  try {
+    if (enabled) localStorage.removeItem(OPT_OUT_KEY);
+    else localStorage.setItem(OPT_OUT_KEY, "1");
+  } catch {
+    // Storage unavailable — the in-memory queue is still cleared below.
+  }
+  if (!enabled) queue.length = 0;
+}
+
 function push(item: TelemetryItem): void {
+  if (!isTelemetryEnabled()) return;
   queue.push(item);
   if (queue.length >= MAX_QUEUE) flush();
 }

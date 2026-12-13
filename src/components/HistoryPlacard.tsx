@@ -199,7 +199,7 @@ export default function HistoryPlacard({
 
               <div className="mt-4 flex items-center gap-2">
                 <span className="rounded-full bg-ink/8 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-ink/55">
-                  Museum Placard
+                  Placard
                 </span>
               </div>
 
@@ -253,9 +253,10 @@ export default function HistoryPlacard({
               <h3 className="mt-6 text-[11px] font-semibold uppercase tracking-[0.16em] text-ink/45">
                 About this work
               </h3>
+              {/* AI-written text must not read as the museum's own words. */}
               {artwork.aiDescription?.trim() ? (
                 <p className="mt-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-ink/40">
-                  Curator note
+                  AI-assisted summary · not from the museum
                 </p>
               ) : null}
               <p
@@ -263,8 +264,7 @@ export default function HistoryPlacard({
                   descClamps && !descExpanded ? "line-clamp-4" : ""
                 }`}
               >
-                {displayDescription ||
-                  "No description yet — AI curator copy will appear here."}
+                {displayDescription || "No description yet."}
               </p>
               {descClamps && (
                 <button
