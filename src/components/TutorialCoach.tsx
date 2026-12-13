@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { artworks } from "@/data";
+import { GUILD_PERKS, WORLD } from "@/data/worldCopy";
 import BrandMark from "./BrandMark";
 import { CheckIcon } from "./Icons";
 import { tutorialFooterHintClass } from "./artwork-layout";
@@ -507,12 +508,6 @@ function GestureHint({ hint, footer = false }: { hint: HintKey; footer?: boolean
   );
 }
 
-const PRO_PERKS = [
-  "Unlimited access to the Uncharted Archives",
-  "Extract uncompressed Master Files from museum scans",
-  "Early access to new collections and features",
-];
-
 function TutorialFinale({
   onStart,
   onUnlockPro,
@@ -570,10 +565,10 @@ function TutorialFinale({
         {/* Pro perks teaser */}
         <div className="mb-5 rounded-2xl border border-white/10 bg-black/40 px-5 py-4 backdrop-blur-xl">
           <p className="mb-3 text-xs font-semibold uppercase tracking-[0.2em] text-amber-300">
-            The Explorer&apos;s Guild
+            {WORLD.explorersGuild}
           </p>
           <ul className="space-y-2">
-            {PRO_PERKS.map((perk) => (
+            {GUILD_PERKS.map((perk) => (
               <li
                 key={perk}
                 className="flex items-start gap-2.5 text-[13px] leading-snug text-white/80"
@@ -594,7 +589,7 @@ function TutorialFinale({
             onClick={onUnlockPro}
             className="pointer-events-auto mb-3 w-full rounded-full bg-accent py-4 text-[15px] font-semibold text-ink shadow-[0_8px_32px_rgba(0,0,0,0.35)] transition-transform"
           >
-            Unlock Pro
+            Join {WORLD.explorersGuild}
           </motion.button>
         )}
 

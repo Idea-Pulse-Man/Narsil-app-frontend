@@ -5,18 +5,57 @@
  * saved/liked/following work before login. These helpers UPGRADE that guest to
  * a real account when possible so their data carries over.
  *
- * OAuth on iOS: `signInWithOAuth` can't redirect a native WebView the way a
- * browser tab can, so we open the provider in an in-app Safari view and let it
+ * Google on iOS: `signInWithOAuth` can't redirect a native WebView the way a
+ * browser tab can, so we open Google in an in-app Safari view and let it
  * deep-link back into the app via the `com.narsil.museum://auth-callback`
  * scheme. `initNativeAuthListener` (called once at startup) catches that
  * redirect and exchanges the PKCE `code` for a session.
+ *
+ * Apple on iOS: native Sign in with Apple (`NarsilAppleSignIn.swift`) — Apple's
+ * own sheet returns an identity token and we hand it to Supabase with
+ * `signInWithIdToken`. No browser, no redirect, and no OAuth client secret to
+ * rotate every six months. Supabase only needs the Apple provider enabled
+ * with the bundle id `com.narsil.museum` under Client IDs.
  */
 
 import { App } from "@capacitor/app";
 import { Browser } from "@capacitor/browser";
+import { Capacitor, registerPlugin } from "@capacitor/core";
 import { supabase, IS_NATIVE as isNative } from "./supabase";
 
 export type OAuthProvider = "google" | "apple";
+
+interface AppleSignInResult {
+  idToken: string;
+  user: string;
+  authorizationCode?: string;
+  email?: string;
+  givenName?: string;
+  familyName?: string;
+}
+
+interface NarsilAppleSignInPlugin {
+  signIn(options: { nonce: string }): Promise<AppleSignInResult>;
+}
+
+const NativeAppleSignIn = registerPlugin<NarsilAppleSignInPlugin>("NarsilAppleSignIn");
+
+/** True where the native Sign in with Apple sheet exists (the iOS app). */
+function hasNativeAppleSignIn(): boolean {
+  return Capacitor.isNativePlatform() && Capacitor.getPlatform() === "ios";
+}
+
+/** 32 random bytes as hex — the raw nonce for one Sign in with Apple request. */
+function randomNonce(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function pluginErrorCode(err: unknown): string | undefined {
+  if (!err || typeof err !== "object") return undefined;
+  return (err as { code?: string }).code;
+}
 
 /** Custom URL scheme registered in the iOS project (see Info.plist). */
 const NATIVE_REDIRECT = "com.narsil.museum://auth-callback";
@@ -53,6 +92,65 @@ export async function signUpWithEmail(
     password,
     options: metadata ? { data: metadata } : undefined,
   });
+}
+
+/**
+ * Sign in with Apple.
+ *
+ * iOS app: Apple's native sheet, then `signInWithIdToken`. Resolves
+ * `{ completed: true }` once the session exists, or `{ completed: false }`
+ * when the person closes the sheet (not an error). Elsewhere it falls back to
+ * the web OAuth redirect, which needs a Services ID configured in Supabase.
+ */
+export async function signInWithApple(): Promise<{ completed: boolean }> {
+  const client = ensureClient();
+  if (!hasNativeAppleSignIn()) {
+    await signInWithProvider("apple");
+    return { completed: false };
+  }
+
+  const nonce = randomNonce();
+  let result: AppleSignInResult;
+  try {
+    result = await NativeAppleSignIn.signIn({ nonce });
+  } catch (err) {
+    const code = pluginErrorCode(err);
+    if (code === "CANCELLED") return { completed: false };
+    if (code === "UNIMPLEMENTED") {
+      // A build without NarsilAppleSignIn.swift registered — see
+      // native/ios/README.md. Only reachable in a broken build.
+      throw new Error("Sign in with Apple isn't available in this build of the app.");
+    }
+    throw new Error("Sign in with Apple didn't complete. Please try again.");
+  }
+
+  const { error } = await client.auth.signInWithIdToken({
+    provider: "apple",
+    token: result.idToken,
+    nonce,
+  });
+  if (error) {
+    console.warn("Auth: Apple ID token rejected.", error.message);
+    throw new Error("Sign in with Apple didn't complete. Please try again.");
+  }
+
+  // Apple shares the name only on the very first sign-in, so save it now.
+  // The profiles trigger copies `full_name` from user metadata.
+  const fullName = [result.givenName, result.familyName]
+    .filter((part): part is string => Boolean(part?.trim()))
+    .join(" ")
+    .trim();
+  if (fullName) {
+    const { error: nameError } = await client.auth.updateUser({
+      data: {
+        full_name: fullName,
+        given_name: result.givenName ?? null,
+        family_name: result.familyName ?? null,
+      },
+    });
+    if (nameError) console.warn("Auth: could not save Apple name.", nameError.message);
+  }
+  return { completed: true };
 }
 
 /** Start an OAuth sign-in. On iOS this opens an in-app browser. */

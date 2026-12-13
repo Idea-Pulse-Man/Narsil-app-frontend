@@ -7,15 +7,10 @@ import {
   planLabel,
   restorePurchases,
 } from "@/lib/subscription";
-import { WORLD } from "@/data/worldCopy";
+import { GUILD_PERKS, WORLD } from "@/data/worldCopy";
 import { useAppState } from "./AppState";
 import { CloseIcon, CheckIcon } from "./Icons";
 import type { ToastState } from "./Toast";
-
-const PERKS = [
-  WORLD.unchartedArchives,
-  `Extract ${WORLD.masterFile}s`,
-];
 
 interface ProStatusSheetProps {
   open: boolean;
@@ -88,7 +83,7 @@ export default function ProStatusSheet({
         setSubscription(state);
         showToast("Subscription refreshed");
       } else {
-        showToast("No active subscription found on this Apple ID");
+        showToast("No active subscription found on this Apple Account");
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Restore failed");
@@ -166,7 +161,7 @@ export default function ProStatusSheet({
             </dl>
 
             <ul className="mb-6 space-y-2">
-              {PERKS.map((perk) => (
+              {GUILD_PERKS.map((perk) => (
                 <li key={perk} className="flex items-start gap-3 text-sm">
                   <span className="mt-0.5 shrink-0 text-amber-300">
                     <CheckIcon className="h-4 w-4" />
@@ -195,7 +190,7 @@ export default function ProStatusSheet({
 
             <p className="mt-4 text-[11px] leading-relaxed text-white/50">
               Subscriptions are billed by Apple and can only be changed or
-              cancelled from Settings → Apple ID → Subscriptions. Cancel at
+              cancelled from Settings → [your name] → Subscriptions. Cancel at
               least 24 hours before the period ends to avoid the next charge.
             </p>
           </motion.section>

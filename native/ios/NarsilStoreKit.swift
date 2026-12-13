@@ -26,7 +26,8 @@ public class NarsilStoreKit: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "getProducts", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "purchase", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "restore", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "restore", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "entitlements", returnType: CAPPluginReturnPromise)
     ]
 
     /// Listens for renewals and for purchases made outside the app (Ask to Buy
@@ -63,7 +64,12 @@ public class NarsilStoreKit: CAPPlugin, CAPBridgedPlugin {
         Task {
             do {
                 let products = try await Product.products(for: ids)
-                call.resolve(["products": products.map(Self.describe)])
+                var described: [[String: Any]] = []
+                for product in products {
+                    let info = await Self.describe(product)
+                    described.append(info)
+                }
+                call.resolve(["products": described])
             } catch {
                 call.reject("Could not load products: \(error.localizedDescription)")
             }
@@ -73,11 +79,20 @@ public class NarsilStoreKit: CAPPlugin, CAPBridgedPlugin {
     /// Price and period are returned already localised. Never format a price in
     /// JavaScript — App Review rejects paywalls showing the wrong currency, and
     /// `displayPrice` is the only string guaranteed correct in every storefront.
-    private static func describe(_ product: Product) -> [String: Any] {
+    ///
+    /// A free trial is reported only when THIS Apple Account can still get it.
+    /// Apple allows one introductory offer per subscription group, so someone
+    /// who already used the trial would otherwise see "Start free trial" and
+    /// be charged at once (guideline 3.1.2 / 2.3.1(a), "false price").
+    private static func describe(_ product: Product) async -> [String: Any] {
         var trialDays = 0
-        if let offer = product.subscription?.introductoryOffer,
+        if let subscription = product.subscription,
+           let offer = subscription.introductoryOffer,
            offer.paymentMode == .freeTrial {
-            trialDays = days(in: offer.period)
+            let eligible = await subscription.isEligibleForIntroOffer
+            if eligible {
+                trialDays = days(in: offer.period)
+            }
         }
 
         var period = ""
@@ -175,19 +190,38 @@ public class NarsilStoreKit: CAPPlugin, CAPBridgedPlugin {
     @objc func restore(_ call: CAPPluginCall) {
         Task {
             // Force a refresh from the App Store first; `currentEntitlements`
-            // alone can be stale on a freshly installed app.
+            // alone can be stale on a freshly installed app. This may ask for
+            // the Apple Account password, so it only runs when the user taps
+            // Restore Purchases.
             try? await AppStore.sync()
-
-            var transactions: [[String: Any]] = []
-            for await entitlement in Transaction.currentEntitlements {
-                guard case .verified(let transaction) = entitlement else { continue }
-                guard transaction.productType == .autoRenewable else { continue }
-                transactions.append([
-                    "jws": entitlement.jwsRepresentation,
-                    "productId": transaction.productID
-                ])
-            }
+            let transactions = await Self.currentAutoRenewables()
             call.resolve(["transactions": transactions])
         }
+    }
+
+    // MARK: - entitlements
+
+    /// Same answer as `restore`, without `AppStore.sync()` — so it never shows
+    /// a password prompt and can run silently at launch and after sign-in.
+    /// That is what lets a guest's purchase follow them into an account they
+    /// create later (guideline 5.1.1(v): buying must not require an account).
+    @objc func entitlements(_ call: CAPPluginCall) {
+        Task {
+            let transactions = await Self.currentAutoRenewables()
+            call.resolve(["transactions": transactions])
+        }
+    }
+
+    private static func currentAutoRenewables() async -> [[String: Any]] {
+        var transactions: [[String: Any]] = []
+        for await entitlement in Transaction.currentEntitlements {
+            guard case .verified(let transaction) = entitlement else { continue }
+            guard transaction.productType == .autoRenewable else { continue }
+            transactions.append([
+                "jws": entitlement.jwsRepresentation,
+                "productId": transaction.productID
+            ])
+        }
+        return transactions
     }
 }

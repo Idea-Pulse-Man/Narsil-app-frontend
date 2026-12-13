@@ -37,8 +37,8 @@ export default class AppErrorBoundary extends Component<Props, State> {
           The gallery paused unexpectedly
         </h1>
         <p className="mt-3 max-w-sm text-sm text-white/55">
-          Reload to try again. If this keeps happening, clear site data for this
-          app and reopen it.
+          Reload to try again. If this keeps happening, close Narsil completely
+          and open it again.
         </p>
         <button
           type="button"

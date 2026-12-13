@@ -38,6 +38,8 @@ import {
 import {
   fetchSubscription,
   NO_SUBSCRIPTION,
+  syncEntitlements,
+  watchTransactionUpdates,
   type PaywallReason,
   type SubscriptionState,
 } from "@/lib/subscription";
@@ -211,8 +213,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const cloudReady = useRef(false);
   /** Skip duplicate cloud pulls when ensureSession and INITIAL_SESSION race. */
   const hydratedUserIdRef = useRef<string | null>(null);
-  /** Paywall to reopen after a guest signs in from a Pro-gated tap. */
-  const pendingProReason = useRef<PaywallReason | null>(null);
+  /** Users whose device entitlements were already re-sent this session. */
+  const entitlementSyncedFor = useRef<Set<string>>(new Set());
 
   // Union incoming ids into the local seen set (and cache) without dropping any.
   const mergeSeen = useCallback((ids: string[]) => {
@@ -411,12 +413,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const dismissSignIn = useCallback(() => {
-    pendingProReason.current = null;
     setAuthPrompt(false);
   }, []);
 
   const signOut = useCallback(async () => {
-    pendingProReason.current = null;
     setAuthPrompt(false);
     // Stay in the museum as a guest — do not re-open the first-launch auth gate.
     setAuthSeen(true);
@@ -537,14 +537,15 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     setSubscription(await fetchSubscription());
   }, []);
 
+  /**
+   * Open the paywall — for guests too. Apple rejected build 1.0 (3) under
+   * guideline 5.1.1(v) because guests were sent to sign-in before they could
+   * buy. The Guild isn't an account-based feature, so buying must never
+   * require registration; an account is offered as optional instead.
+   */
   const requestPro = useCallback((reason: PaywallReason) => {
-    if (!user || user.is_anonymous) {
-      pendingProReason.current = reason;
-      setAuthPrompt(true);
-      return;
-    }
     setProPrompt(reason);
-  }, [user]);
+  }, []);
 
   const dismissPro = useCallback(() => setProPrompt(null), []);
 
@@ -565,11 +566,6 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     writeJSON(STORAGE_KEYS.authSeen, true);
     if (cloudReady.current) void syncOnboardingRemote({ auth_seen: true });
     setAuthPrompt(false);
-    if (pendingProReason.current) {
-      const reason = pendingProReason.current;
-      pendingProReason.current = null;
-      setProPrompt(reason);
-    }
   }, [user]);
 
   /**
@@ -598,23 +594,38 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   }, [user]);
 
   /**
-   * Re-read entitlement whenever the signed-in user changes. Signing out must
-   * clear it immediately — leaving a stale `isPro` behind would show the next
-   * user of the device a Pro badge that checkout then refuses to honour.
+   * Re-read entitlement whenever the user changes — guests included, since a
+   * guest can subscribe without an account. Signing out must clear it
+   * immediately: a stale `isPro` would show the next user of the device a
+   * Guild badge that the server then refuses to honour.
+   *
+   * When the server has no Guild for this user, the device's own App Store
+   * entitlements are re-sent once (silently, no password prompt). That is
+   * what carries a guest's purchase into an account created later, and
+   * restores the Guild after a reinstall, without pressing Restore.
    */
+  const userId = user?.id ?? null;
   useEffect(() => {
-    if (!user || user.is_anonymous) {
-      setSubscription(NO_SUBSCRIPTION);
-      return;
-    }
+    setSubscription(NO_SUBSCRIPTION);
+    if (!userId) return;
     let cancelled = false;
-    void fetchSubscription().then((state) => {
-      if (!cancelled) setSubscription(state);
-    });
+    void (async () => {
+      const state = await fetchSubscription();
+      if (cancelled) return;
+      setSubscription(state);
+      if (state.active || entitlementSyncedFor.current.has(userId)) return;
+      entitlementSyncedFor.current.add(userId);
+      const synced = await syncEntitlements();
+      if (!cancelled && synced.active) setSubscription(synced);
+    })();
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, [userId]);
+
+  // Purchases that finish outside the purchase sheet (Ask to Buy approval,
+  // offer codes, renewals) are verified and applied as they arrive.
+  useEffect(() => watchTransactionUpdates(setSubscription), []);
 
   const applyFeedMatchMode = useCallback(
     (mode: FeedMatchMode, manual: boolean) => {

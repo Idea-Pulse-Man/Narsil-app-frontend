@@ -113,9 +113,9 @@ export async function setAvatarRemote(file: File): Promise<string> {
   if (uploadError) {
     const detail = uploadError.message || "Upload failed";
     if (/bucket not found/i.test(detail)) {
-      throw new Error(
-        "Avatar storage isn't set up. In Supabase, run supabase/avatars.sql (SQL Editor).",
-      );
+      // Setup gap (run supabase/avatars.sql) — never shown to members as such.
+      console.warn("Supabase: avatars bucket missing — run supabase/avatars.sql.");
+      throw new Error("Profile photos aren't available right now. Please try again later.");
     }
     throw new Error(detail);
   }

@@ -10,9 +10,17 @@ import {
   COMMENT_MAX,
   type Comment,
 } from "@/lib/comments";
+import {
+  blockUser,
+  fetchBlockedUserIds,
+  reportContent,
+  REPORT_REASONS,
+  REPORT_RESPONSE_PROMISE,
+  type ReportReason,
+} from "@/lib/moderation";
 import { useAppState } from "./AppState";
 import ArtistAvatar from "./ArtistAvatar";
-import { CommentIcon, CloseIcon, TrashIcon } from "./Icons";
+import { CommentIcon, CloseIcon, FlagIcon, MoreIcon, TrashIcon } from "./Icons";
 
 interface ArtDiscussionProps {
   artwork: Artwork;
@@ -46,25 +54,61 @@ function relativeTime(iso: string): string {
   });
 }
 
+/** The word filter's rejection (supabase/moderation.sql) is shown verbatim. */
+function postErrorMessage(err: unknown): string {
+  const message =
+    err && typeof err === "object" && "message" in err
+      ? String((err as { message?: unknown }).message ?? "")
+      : "";
+  if (/isn't allowed on Narsil/i.test(message)) return message;
+  if (/row-level security|violates row-level/i.test(message)) {
+    return "Your account can't post comments right now.";
+  }
+  return "Couldn't post your comment. Please try again.";
+}
+
+/** What the per-comment menu is showing. */
+type MenuState =
+  | { kind: "actions"; comment: Comment }
+  | { kind: "report"; comment: Comment }
+  | { kind: "block"; comment: Comment };
+
+/**
+ * Public per-artwork discussion.
+ *
+ * App Review guideline 1.2 (user-generated content): every comment can be
+ * reported and its author blocked; a word filter runs on the server; posting
+ * needs a real account (guests can read, report and block); reports reach
+ * Admin → Reports. See supabase/moderation.sql.
+ */
 export default function ArtDiscussion({
   artwork,
   open,
   onClose,
 }: ArtDiscussionProps) {
-  const { user, profile, isGuest } = useAppState();
+  const { user, profile, isGuest, requestSignIn } = useAppState();
 
   const [comments, setComments] = useState<Comment[]>([]);
   const [loading, setLoading] = useState(false);
   const [text, setText] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const [menuBusy, setMenuBusy] = useState(false);
+  /** Authors the viewer blocked, and single comments they reported. */
+  const [blocked, setBlocked] = useState<ReadonlySet<string>>(new Set());
+  const [hiddenIds, setHiddenIds] = useState<ReadonlySet<string>>(new Set());
 
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const blockedRef = useRef(blocked);
+  blockedRef.current = blocked;
 
   // Merge helper — keep the thread ordered and free of duplicate ids (a comment
   // can arrive both from our own POST response and from the realtime stream).
   const upsert = useCallback((incoming: Comment) => {
+    if (blockedRef.current.has(incoming.user_id)) return;
     setComments((prev) => {
       if (prev.some((c) => c.id === incoming.id)) return prev;
       const next = [...prev, incoming];
@@ -86,11 +130,19 @@ export default function ArtDiscussion({
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setNotice(null);
+    setMenu(null);
 
     void (async () => {
-      const rows = await fetchComments(artwork.id);
+      const [rows, blockedIds] = await Promise.all([
+        fetchComments(artwork.id),
+        fetchBlockedUserIds(),
+      ]);
       if (cancelled) return;
-      setComments(rows);
+      const blockedSet = new Set(blockedIds);
+      setBlocked(blockedSet);
+      blockedRef.current = blockedSet;
+      setComments(rows.filter((c) => !blockedSet.has(c.user_id)));
       setLoading(false);
       scrollToBottom();
     })();
@@ -109,22 +161,29 @@ export default function ArtDiscussion({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape") return;
+      if (menu) setMenu(null);
+      else onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  }, [open, onClose, menu]);
 
-  const displayName = profile?.full_name?.trim() || (isGuest ? "Guest" : "You");
+  const meta = (user?.user_metadata ?? {}) as { full_name?: string; name?: string };
+  // Shown publicly next to the comment. Never "You" (that's what everyone
+  // else would read) and never the email address.
+  const displayName =
+    profile?.full_name?.trim() || meta.full_name?.trim() || meta.name?.trim() || "Member";
 
   const handleSubmit = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault();
       const body = text.trim();
-      if (!body || submitting) return;
+      if (!body || submitting || isGuest) return;
 
       setSubmitting(true);
       setError(null);
+      setNotice(null);
 
       // Optimistic row so the comment shows instantly; reconciled on response.
       const tempId = `temp-${Date.now()}`;
@@ -157,31 +216,69 @@ export default function ArtDiscussion({
           next.sort((a, b) => a.created_at.localeCompare(b.created_at));
           return next;
         });
-      } catch {
+      } catch (err) {
         // Roll back the optimistic row and let the user retry.
         setComments((prev) => prev.filter((c) => c.id !== tempId));
         setText(body);
-        setError("Couldn't post your comment. Please try again.");
+        setError(postErrorMessage(err));
       } finally {
         setSubmitting(false);
       }
     },
-    [text, submitting, artwork.id, user?.id, displayName, profile?.avatar_url, scrollToBottom],
+    [text, submitting, isGuest, artwork.id, user?.id, displayName, profile?.avatar_url, scrollToBottom],
   );
 
   const handleDelete = useCallback(async (id: string) => {
-    const snapshot = id;
-    setComments((prev) => prev.filter((c) => c.id !== snapshot));
+    setComments((prev) => prev.filter((c) => c.id !== id));
     try {
-      await deleteComment(snapshot);
+      await deleteComment(id);
     } catch {
       // Best-effort: reload to resync on failure.
       const rows = await fetchComments(artwork.id);
-      setComments(rows);
+      setComments(rows.filter((c) => !blockedRef.current.has(c.user_id)));
     }
   }, [artwork.id]);
 
-  const hasComments = comments.length > 0;
+  const handleReport = async (comment: Comment, reason: ReportReason) => {
+    setMenuBusy(true);
+    try {
+      await reportContent({ targetType: "comment", targetId: comment.id, reason });
+      // Hide it for the reporter straight away; admins decide the rest.
+      setHiddenIds((prev) => new Set(prev).add(comment.id));
+      setMenu(null);
+      setError(null);
+      setNotice(`Thanks for reporting. ${REPORT_RESPONSE_PROMISE}`);
+    } catch (err) {
+      setMenu(null);
+      setError(err instanceof Error ? err.message : "Couldn't send the report.");
+    } finally {
+      setMenuBusy(false);
+    }
+  };
+
+  const handleBlock = async (comment: Comment) => {
+    setMenuBusy(true);
+    try {
+      await blockUser(comment.user_id);
+      setBlocked((prev) => new Set(prev).add(comment.user_id));
+      setComments((prev) => prev.filter((c) => c.user_id !== comment.user_id));
+      setMenu(null);
+      setError(null);
+      setNotice(
+        `You won't see comments from ${comment.author_name || "this member"} any more.`,
+      );
+    } catch (err) {
+      setMenu(null);
+      setError(err instanceof Error ? err.message : "Couldn't block this member.");
+    } finally {
+      setMenuBusy(false);
+    }
+  };
+
+  const visible = comments.filter(
+    (c) => !hiddenIds.has(c.id) && !blocked.has(c.user_id),
+  );
+  const hasComments = visible.length > 0;
 
   return (
     <AnimatePresence>
@@ -200,7 +297,7 @@ export default function ArtDiscussion({
             animate={{ y: 0 }}
             exit={{ y: "100%" }}
             transition={{ type: "spring", stiffness: 320, damping: 36 }}
-            drag="y"
+            drag={menu ? false : "y"}
             dragConstraints={{ top: 0, bottom: 0 }}
             dragElastic={{ top: 0, bottom: 0.4 }}
             onDragEnd={(_, info) => {
@@ -223,7 +320,7 @@ export default function ArtDiscussion({
                 </div>
                 <p className="mt-1.5 truncate text-xs text-white/45">
                   {hasComments
-                    ? `${comments.length} comment${comments.length === 1 ? "" : "s"} · `
+                    ? `${visible.length} comment${visible.length === 1 ? "" : "s"} · `
                     : ""}
                   <span className="text-white/65">{artwork.title}</span>
                 </p>
@@ -265,19 +362,19 @@ export default function ArtDiscussion({
                   </p>
                 </div>
               ) : (
-                comments.map((comment) => {
+                visible.map((comment) => {
                   const mine = !!user && comment.user_id === user.id;
                   const pending = comment.id.startsWith("temp-");
                   return (
                     <div
                       key={comment.id}
-                      className={`group flex gap-3 rounded-2xl px-3 py-2.5 transition-opacity ${
+                      className={`flex gap-3 rounded-2xl px-3 py-2.5 transition-opacity ${
                         pending ? "opacity-60" : ""
                       }`}
                     >
                       <ArtistAvatar
                         src={comment.author_avatar ?? undefined}
-                        name={comment.author_name ?? "Guest"}
+                        name={comment.author_name ?? "Member"}
                         initials={initialsOf(comment.author_name)}
                         lookup={false}
                         size={36}
@@ -286,20 +383,29 @@ export default function ArtDiscussion({
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <span className="truncate text-sm font-medium text-white">
-                            {comment.author_name || "Guest"}
+                            {comment.author_name || "Member"}
                           </span>
                           <span className="shrink-0 text-[11px] text-white/50">
                             {pending ? "sending…" : relativeTime(comment.created_at)}
                           </span>
-                          {mine && !pending && (
-                            <button
-                              onClick={() => handleDelete(comment.id)}
-                              aria-label="Delete comment"
-                              className="ml-auto shrink-0 rounded-full p-1 text-white/25 opacity-0 transition-colors hover:text-rose-400 focus:opacity-100 group-hover:opacity-100"
-                            >
-                              <TrashIcon className="h-3.5 w-3.5" />
-                            </button>
-                          )}
+                          {!pending &&
+                            (mine ? (
+                              <button
+                                onClick={() => void handleDelete(comment.id)}
+                                aria-label="Delete your comment"
+                                className="relative ml-auto shrink-0 rounded-full p-1 text-white/40 transition-colors hover:text-rose-400 after:absolute after:-inset-2 after:content-['']"
+                              >
+                                <TrashIcon className="h-3.5 w-3.5" />
+                              </button>
+                            ) : (
+                              <button
+                                onClick={() => setMenu({ kind: "actions", comment })}
+                                aria-label={`Report or block ${comment.author_name || "this member"}`}
+                                className="relative ml-auto shrink-0 rounded-full p-1 text-white/40 transition-colors hover:text-white after:absolute after:-inset-2 after:content-['']"
+                              >
+                                <MoreIcon className="h-4 w-4" />
+                              </button>
+                            ))}
                         </div>
                         <p className="mt-1 whitespace-pre-wrap break-words text-[14px] leading-relaxed text-white/75">
                           {comment.body}
@@ -313,7 +419,26 @@ export default function ArtDiscussion({
 
             {/* Footer — composer */}
             <div className="border-t border-white/10 px-4 pb-7 pt-3">
-              {SUPABASE_ENABLED ? (
+              {notice && (
+                <p className="mb-2.5 rounded-xl bg-emerald-400/10 px-3 py-2 text-center text-[12px] text-emerald-200">
+                  {notice}
+                </p>
+              )}
+              {!SUPABASE_ENABLED ? (
+                <p className="py-2 text-center text-[12px] text-white/50">
+                  The discussion is unavailable right now.
+                </p>
+              ) : isGuest ? (
+                // Posting is public and attributed, so it needs a real account
+                // (an account-based feature — guideline 5.1.1(v) allows it).
+                <button
+                  type="button"
+                  onClick={requestSignIn}
+                  className="w-full rounded-full border border-white/15 bg-white/[0.05] py-3 text-sm font-medium text-white transition-colors hover:bg-white/10"
+                >
+                  Sign in to join the discussion
+                </button>
+              ) : (
                 <>
                   <form
                     onSubmit={handleSubmit}
@@ -342,28 +467,112 @@ export default function ArtDiscussion({
                     </p>
                   ) : (
                     <p className="mt-2.5 text-center text-[11px] text-white/50">
-                      Posting as {displayName}
+                      Posting as {displayName} · Be respectful. Abuse is removed.
                     </p>
                   )}
                 </>
-              ) : (
-                <>
-                  <div className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] py-2.5 pl-4 pr-2.5">
-                    <input
-                      disabled
-                      placeholder="Join the discussion…"
-                      className="min-w-0 flex-1 cursor-not-allowed bg-transparent text-sm text-white placeholder:text-white/45 outline-none"
-                    />
-                    <span className="shrink-0 rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-medium text-white/50">
-                      Post
-                    </span>
-                  </div>
-                  <p className="mt-2.5 text-center text-[11px] text-white/50">
-                    Connect a backend to enable live discussion
-                  </p>
-                </>
+              )}
+              {isGuest && error && (
+                <p className="mt-2.5 text-center text-[11px] text-rose-300/80">{error}</p>
               )}
             </div>
+
+            {/* Report / block menu — inside the sheet so it stacks correctly */}
+            <AnimatePresence>
+              {menu && (
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  className="absolute inset-0 z-10 flex items-end rounded-t-[28px] bg-black/55"
+                  onClick={() => !menuBusy && setMenu(null)}
+                >
+                  <motion.div
+                    initial={{ y: 24 }}
+                    animate={{ y: 0 }}
+                    exit={{ y: 24 }}
+                    onClick={(e) => e.stopPropagation()}
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Comment options"
+                    className="w-full rounded-t-[24px] border-t border-white/10 bg-[#1b1b1f] px-5 pb-8 pt-5"
+                  >
+                    {menu.kind === "actions" && (
+                      <>
+                        <p className="mb-3 truncate text-xs text-white/50">
+                          {menu.comment.author_name || "Member"}: “{menu.comment.body}”
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setMenu({ kind: "report", comment: menu.comment })}
+                          className="flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left text-sm text-white hover:bg-white/[0.06]"
+                        >
+                          <FlagIcon className="h-4 w-4 text-rose-300" />
+                          Report comment
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setMenu({ kind: "block", comment: menu.comment })}
+                          className="flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left text-sm text-white hover:bg-white/[0.06]"
+                        >
+                          <CloseIcon className="h-4 w-4 text-rose-300" />
+                          Block {menu.comment.author_name || "this member"}
+                        </button>
+                      </>
+                    )}
+
+                    {menu.kind === "report" && (
+                      <>
+                        <h3 className="font-serif text-lg text-white">Why are you reporting this?</h3>
+                        <p className="mt-1 text-xs text-white/50">{REPORT_RESPONSE_PROMISE}</p>
+                        <div className="mt-3 space-y-1">
+                          {REPORT_REASONS.map((r) => (
+                            <button
+                              key={r.id}
+                              type="button"
+                              disabled={menuBusy}
+                              onClick={() => void handleReport(menu.comment, r.id)}
+                              className="w-full rounded-2xl px-3 py-3 text-left text-sm text-white hover:bg-white/[0.06] disabled:opacity-50"
+                            >
+                              {r.label}
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    )}
+
+                    {menu.kind === "block" && (
+                      <>
+                        <h3 className="font-serif text-lg text-white">
+                          Block {menu.comment.author_name || "this member"}?
+                        </h3>
+                        <p className="mt-1 text-sm leading-relaxed text-white/60">
+                          You won&apos;t see their comments anywhere in Narsil. They
+                          aren&apos;t told. To also flag abuse to us, report the comment.
+                        </p>
+                        <button
+                          type="button"
+                          disabled={menuBusy}
+                          onClick={() => void handleBlock(menu.comment)}
+                          className="mt-4 w-full rounded-2xl bg-red-500/90 py-3 text-sm font-semibold text-white disabled:opacity-50"
+                        >
+                          {menuBusy ? "Blocking…" : "Block"}
+                        </button>
+                      </>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={menuBusy}
+                      onClick={() => setMenu(null)}
+                      className="mt-3 w-full py-2 text-center text-xs text-white/50"
+                    >
+                      Cancel
+                    </button>
+                  </motion.div>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </motion.div>
         </>
       )}

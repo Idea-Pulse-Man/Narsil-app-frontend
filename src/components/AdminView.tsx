@@ -1,5 +1,6 @@
 /**
- * Admin-only app shell — Overview / Users / Quiz / News / Canvas / Artworks / Chatting.
+ * Admin-only app shell — Overview / Users / Quiz / News / Canvas / Artworks /
+ * Reports / Chatting.
  *
  * Mounted instead of the member museum (Narsil / Discover / …) when
  * `profile.role === 'admin'`. RLS still gates every write; this UI is only a
@@ -15,6 +16,7 @@ import AdminInsights from "./AdminInsights";
 import AdminOrders from "./AdminOrders";
 import AdminOverview from "./AdminOverview";
 import AdminQuiz from "./AdminQuiz";
+import AdminReports from "./AdminReports";
 import AdminUsers from "./AdminUsers";
 import { screenScrollClass, screenContentClass } from "./artwork-layout";
 import { FilterTabs } from "./admin-ui";
@@ -24,6 +26,7 @@ import {
   setAlertsEnabled,
 } from "@/lib/admin";
 import { fetchUnreadSupportCount } from "@/lib/support";
+import { fetchOpenReportCount } from "@/lib/moderation";
 import type { CanvasOrderStatus } from "@/lib/orders";
 import type { ToastState } from "./Toast";
 
@@ -34,6 +37,7 @@ type AdminTab =
   | "news"
   | "orders"
   | "artworks"
+  | "reports"
   | "inbox"
   | "insights";
 
@@ -44,6 +48,7 @@ const HINTS: Record<AdminTab, string> = {
   news: "Write, edit, save, and publish news for members.",
   orders: "Track the canvas pipeline and unstick failed fulfilments.",
   artworks: "Approve member uploads, feature, hide, or take a work down.",
+  reports: "Reported comments and uploads. Review within 24 hours.",
   inbox: "Reply to member live chat. Email stays in your mail app.",
   insights: "Anonymous usage, checkout drop-off and crash reports.",
 };
@@ -59,6 +64,8 @@ export default function AdminView({ showToast }: AdminViewProps) {
   const [orderKey, setOrderKey] = useState(0);
   const [signingOut, setSigningOut] = useState(false);
   const [inboxUnread, setInboxUnread] = useState(0);
+  const [openReports, setOpenReports] = useState(0);
+  const prevReports = useRef<number | null>(null);
   const [draftCount, setDraftCount] = useState(0);
   const prevDrafts = useRef<number | null>(null);
   const [alertsOn, setAlertsOn] = useState(true);
@@ -119,6 +126,24 @@ export default function AdminView({ showToast }: AdminViewProps) {
     if (tab === "inbox") void refreshUnread();
   }, [tab, refreshUnread]);
 
+  // Open content reports (guideline 1.2: respond in a timely way). A badge on
+  // the tab, and a toast when a new one arrives.
+  const refreshReports = useCallback(async () => {
+    const n = await fetchOpenReportCount();
+    if (prevReports.current !== null && n > prevReports.current) {
+      showToast(n === 1 ? "New content report to review" : `${n} content reports to review`);
+    }
+    prevReports.current = n;
+    setOpenReports(n);
+  }, [showToast]);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    void refreshReports();
+    const id = window.setInterval(() => void refreshReports(), 60_000);
+    return () => window.clearInterval(id);
+  }, [isAdmin, refreshReports]);
+
   // Paid canvas orders wait in Printful as drafts until confirmed there —
   // nothing prints until then, so a new one raises a badge and a toast.
   useEffect(() => {
@@ -159,13 +184,18 @@ export default function AdminView({ showToast }: AdminViewProps) {
         },
         { id: "artworks" as const, label: "Artworks" },
         {
+          id: "reports" as const,
+          label: "Reports",
+          badge: openReports > 0 ? openReports : undefined,
+        },
+        {
           id: "inbox" as const,
           label: "Chatting",
           badge: inboxUnread > 0 ? inboxUnread : undefined,
         },
         { id: "insights" as const, label: "Insights" },
       ] satisfies { id: AdminTab; label: string; badge?: number }[],
-    [inboxUnread, draftCount],
+    [inboxUnread, draftCount, openReports],
   );
 
   const handleSignOut = async () => {
@@ -266,6 +296,12 @@ export default function AdminView({ showToast }: AdminViewProps) {
               />
             )}
             {tab === "artworks" && <AdminArtworks showToast={showToast} />}
+            {tab === "reports" && (
+              <AdminReports
+                showToast={showToast}
+                onChanged={() => void refreshReports()}
+              />
+            )}
             {tab === "insights" && <AdminInsights />}
             {tab === "inbox" && (
               <AdminInbox

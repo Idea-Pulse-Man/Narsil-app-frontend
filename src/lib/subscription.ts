@@ -11,12 +11,23 @@
  * Everything the UI shows comes from step 3. Nothing here decides whether
  * someone is a subscriber — the server does, and re-checks on every paid
  * action, because a client that has been told "you are Pro" is not evidence.
+ *
+ * No account is needed to subscribe (App Review guideline 5.1.1(v)). Every
+ * device already has a Supabase session — an anonymous guest one until the
+ * person signs in — and the backend binds the entitlement to whichever user
+ * sends the transaction, keyed on Apple's `originalTransactionId`. When a
+ * guest later signs in (or reinstalls), `syncEntitlements()` re-sends the
+ * device's transactions and the backend moves the entitlement to the new
+ * user. Registering stays optional; it only adds access on other devices.
  */
 import { API_URL } from "@/lib/api";
 import { ngrokFetch } from "@/lib/ngrok";
 import { supabase } from "@/lib/supabase";
+import { ensureSession } from "@/lib/userData";
 import {
+  currentEntitlements,
   isAvailable,
+  onTransactionUpdated,
   purchase as storeKitPurchase,
   restore as storeKitRestore,
   type ProProductId,
@@ -35,9 +46,7 @@ export type PaywallReason =
   /** Opened deliberately from Settings rather than by hitting a gate. */
   | "settings"
   /** Create tab — only Explorer's Guild members may upload artworks. */
-  | "create-upload"
-  /** Discover tab — guests are sent through sign-in, then the Guild offer. */
-  | "discover";
+  | "create-upload";
 
 /** Apple's subscription management page — the only place a user can cancel. */
 export const APPLE_SUBSCRIPTIONS_URL =
@@ -85,12 +94,26 @@ async function accessToken(): Promise<string | null> {
   return data.session?.access_token ?? null;
 }
 
+/**
+ * A session to attach a purchase to. Every launch normally creates the guest
+ * session already; this covers a purchase made before that finished (or
+ * after it failed offline), so a guest is never told to register first.
+ */
+async function ensureAccessToken(): Promise<string | null> {
+  const existing = await accessToken();
+  if (existing) return existing;
+  await ensureSession();
+  return accessToken();
+}
+
 export async function authedJson<T>(
   path: string,
   init?: { method?: string; body?: unknown },
 ): Promise<T> {
   const token = await accessToken();
-  if (!token) throw new Error("Sign in to manage The Explorer's Guild.");
+  if (!token) {
+    throw new Error("Couldn't reach Narsil. Check your connection and try again.");
+  }
 
   const res = await ngrokFetch(`${API_URL}${path}`, {
     method: init?.method ?? "GET",
@@ -136,48 +159,106 @@ export type PurchaseOutcome =
   | { result: "cancelled" };
 
 /**
- * Buy Narsil Pro.
+ * Buy The Explorer's Guild.
  *
- * Requires a real account: the entitlement is bound to a Supabase user, and an
- * anonymous session is discarded on reinstall — which would leave someone
- * paying Apple every month for an account that no longer exists. Callers should
- * route anonymous users through sign-in first.
+ * Works for guests: no sign-in, no personal information (guideline 5.1.1(v)).
+ * The entitlement is bound to the current session's user. If that is a guest
+ * session that later disappears (reinstall, sign-in), the purchase is not
+ * lost: it belongs to the Apple Account, and `syncEntitlements()` /
+ * Restore Purchases bind it to whoever is signed in on the device.
  */
 export async function subscribe(
   productId: ProProductId,
 ): Promise<PurchaseOutcome> {
-  if (!(await accessToken())) {
-    throw new Error("Create an account first so your subscription is saved.");
+  if (!(await ensureAccessToken())) {
+    throw new Error("Couldn't reach Narsil. Check your connection and try again.");
   }
   const transaction = await storeKitPurchase(productId);
   if (!transaction) return { result: "cancelled" };
   return { result: "subscribed", subscription: await verify(transaction) };
 }
 
-/**
- * Restore Purchases. Apple requires this button in any app selling a
- * subscription, and it is the recovery path after a reinstall or a switch to a
- * new device.
- *
- * Every restored transaction is re-verified server-side; the backend keys on
- * Apple's `originalTransactionId`, so restoring while signed into a different
- * Narsil account MOVES the entitlement rather than duplicating it.
- */
-export async function restorePurchases(): Promise<SubscriptionState> {
-  const transactions = await storeKitRestore();
-  if (transactions.length === 0) return NO_SUBSCRIPTION;
-
+/** Verify every transaction and report the live entitlement, if any. */
+async function verifyAll(
+  transactions: StoreTransaction[],
+): Promise<SubscriptionState> {
   let latest: SubscriptionState = NO_SUBSCRIPTION;
   for (const transaction of transactions) {
     try {
       const state = await verify(transaction);
       if (state.active) latest = state;
     } catch {
-      // One stale transaction shouldn't abort the restore — keep going and
+      // One stale transaction shouldn't abort the rest — keep going and
       // report whatever is genuinely still live.
     }
   }
   return latest;
+}
+
+/**
+ * Restore Purchases. Apple requires this button in any app selling a
+ * subscription, and it is the recovery path after a reinstall or a switch to a
+ * new device. Works signed in or not.
+ *
+ * Every restored transaction is re-verified server-side; the backend keys on
+ * Apple's `originalTransactionId`, so restoring while signed into a different
+ * Narsil account MOVES the entitlement rather than duplicating it.
+ */
+export async function restorePurchases(): Promise<SubscriptionState> {
+  if (!(await ensureAccessToken())) {
+    throw new Error("Couldn't reach Narsil. Check your connection and try again.");
+  }
+  const transactions = await storeKitRestore();
+  if (transactions.length === 0) return NO_SUBSCRIPTION;
+  return verifyAll(transactions);
+}
+
+/**
+ * Silent restore: binds the device's live subscription to the current user
+ * without any prompt. Runs when the signed-in user changes and the server
+ * says they have no Guild — e.g. a guest who subscribed and then created an
+ * account, or a reinstall. Never throws; NO_SUBSCRIPTION means "nothing here".
+ */
+export async function syncEntitlements(): Promise<SubscriptionState> {
+  if (!isAvailable()) return NO_SUBSCRIPTION;
+  try {
+    const transactions = await currentEntitlements();
+    if (transactions.length === 0) return NO_SUBSCRIPTION;
+    return await verifyAll(transactions);
+  } catch {
+    return NO_SUBSCRIPTION;
+  }
+}
+
+/**
+ * Report purchases that complete outside the purchase sheet — Ask to Buy
+ * approvals, offer codes, renewals while the app is open — to the backend, so
+ * the user gets what they paid for without pressing Restore (3.1.2(a)).
+ * Returns an unsubscribe function.
+ */
+export function watchTransactionUpdates(
+  onState: (state: SubscriptionState) => void,
+): () => void {
+  let handle: { remove: () => Promise<void> } | null = null;
+  let stopped = false;
+  void onTransactionUpdated((transaction) => {
+    void verify(transaction)
+      .then((state) => {
+        if (!stopped && state.active) onState(state);
+      })
+      .catch(() => {
+        // Not verifiable right now — the next launch's sync picks it up.
+      });
+  })
+    .then((h) => {
+      if (stopped) void h?.remove();
+      else handle = h;
+    })
+    .catch(() => {});
+  return () => {
+    stopped = true;
+    void handle?.remove();
+  };
 }
 
 /** Whether the paywall can offer a purchase at all (iOS native only). */

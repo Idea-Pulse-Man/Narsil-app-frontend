@@ -99,6 +99,8 @@ export default function CanvasPurchaseSheet({
   const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ ...EMPTY_FORM });
+  /** Guests only — optional, for the Stripe receipt. */
+  const [receiptEmail, setReceiptEmail] = useState("");
 
   // Latest callbacks, so the reset effect below runs per artwork — not every
   // time a parent re-renders with a new inline onClose.
@@ -124,13 +126,8 @@ export default function CanvasPurchaseSheet({
     setPlacing(false);
     setForm({ ...EMPTY_FORM });
 
+    // Guests load (and save) addresses too: they belong to the guest session.
     let cancelled = false;
-    if (isGuest) {
-      setAddresses([]);
-      setSelectedAddressId(null);
-      setShowForm(false);
-      return;
-    }
     void (async () => {
       const list = await fetchAddresses();
       if (cancelled) return;
@@ -159,10 +156,7 @@ export default function CanvasPurchaseSheet({
    *  PaymentIntent (the price is computed server-side). */
   const handleContinue = async () => {
     if (!artwork) return;
-    if (isGuest) {
-      requestSignIn();
-      return;
-    }
+    // No sign-in gate: guests can buy a print (App Review 5.1.1(v)).
     if (!PAYMENTS_ENABLED) {
       showToast("Payments aren't available yet", "error");
       return;
@@ -200,11 +194,17 @@ export default function CanvasPurchaseSheet({
         addressId = created?.id ?? null;
         if (!addressId) throw new Error("Could not save the address");
       }
+      const email = receiptEmail.trim();
+      if (isGuest && email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+        showToast("Check the receipt email, or leave it empty", "error");
+        return;
+      }
       const checkout = await createPaymentIntent({
         artworkId: artwork.id,
         size,
         addressId,
         product,
+        ...(isGuest && email ? { receiptEmail: email } : {}),
       });
       setIntent(checkout);
       setStep("payment");
@@ -385,8 +385,8 @@ export default function CanvasPurchaseSheet({
               </div>
             </div>
 
-            {/* Delivery address */}
-            {!isGuest && (
+            {/* Delivery address — guests too: ordering never needs an
+                account (App Review 5.1.1(v)); their guest session holds it. */}
               <div className="px-6 pt-5">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-white/45">
                   Deliver to
@@ -518,8 +518,20 @@ export default function CanvasPurchaseSheet({
                     )}
                   </div>
                 )}
+
+                {/* Accounts get the receipt at their email; a guest can give
+                    one for this order only. Optional. */}
+                {isGuest && (
+                  <div className="mt-3">
+                    <AddressInput
+                      type="email"
+                      placeholder="Email for your receipt (optional)"
+                      value={receiptEmail}
+                      onChange={setReceiptEmail}
+                    />
+                  </div>
+                )}
               </div>
-            )}
 
             {/* Acquire */}
             <div className="px-6 pb-8 pt-5">
@@ -533,13 +545,17 @@ export default function CanvasPurchaseSheet({
                   : `${WORLD.acquire} · $${priceForSize(priceFrom, size, product, artwork.origin)}`}
               </button>
               {isGuest && (
-                <button
-                  type="button"
-                  onClick={requestSignIn}
-                  className="mt-3 w-full text-center text-[13px] font-medium text-accent underline-offset-2 hover:underline"
-                >
-                  Sign in to order a print
-                </button>
+                <p className="mt-3 text-center text-[12px] leading-relaxed text-white/50">
+                  No account needed.{" "}
+                  <button
+                    type="button"
+                    onClick={requestSignIn}
+                    className="font-medium text-accent underline-offset-2 hover:underline"
+                  >
+                    Sign in
+                  </button>{" "}
+                  (optional) to see your orders on all your devices.
+                </p>
               )}
             </div>
               </>
@@ -557,6 +573,11 @@ export default function CanvasPurchaseSheet({
                         {sizes.find((s) => s.size === size)?.dimensions}
                         {" · "}
                         {WORLD.dispatchIncluded}
+                      </p>
+                      {/* Guideline 4.9: material purchase terms before payment. */}
+                      <p className="mt-1 text-[11px] leading-snug text-white/40">
+                        Printed to order · ships within the US only. Damaged or
+                        wrong? Profile → Contact admin. Stripe emails your receipt.
                       </p>
                     </div>
                     <span className="text-sm font-semibold text-white">
@@ -620,7 +641,7 @@ export default function CanvasPurchaseSheet({
                   <p className="mt-1 text-sm text-white/60">
                     Payment received — your {size.toLowerCase()} {label.toLowerCase()} of{" "}
                     {artwork.title} is being prepared for printing. Track it
-                    any time under {WORLD.member} → Canvas orders.
+                    any time under {WORLD.member} → Print orders.
                   </p>
                 </div>
               </div>
@@ -769,13 +790,19 @@ function AddressInput({
   placeholder,
   value,
   onChange,
+  type = "text",
 }: {
   placeholder: string;
   value: string;
   onChange: (value: string) => void;
+  type?: "text" | "email";
 }) {
   return (
     <input
+      type={type}
+      {...(type === "email"
+        ? { inputMode: "email" as const, autoComplete: "email", autoCapitalize: "off" }
+        : {})}
       value={value}
       placeholder={placeholder}
       onChange={(e) => onChange(e.target.value)}

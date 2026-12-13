@@ -11,8 +11,10 @@
     "typecheck": "tsc -b",
     "test": "vitest run --config vitest.config.ts",
     "preview": "vite preview",
-    "cap:sync": "npm run build && npx cap sync && node scripts/patch-ios-info-plist.mjs",
+    "cap:sync": "npm run build && node scripts/verify-native-build.mjs && npx cap sync && node scripts/patch-ios-info-plist.mjs && node scripts/install-ios-assets.mjs",
     "patch:ios-plist": "node scripts/patch-ios-info-plist.mjs",
+    "ios:assets": "node scripts/install-ios-assets.mjs",
+    "verify:native-build": "node scripts/verify-native-build.mjs",
     "cap:android": "npx cap open android",
     "cap:ios": "npx cap open ios"
   },

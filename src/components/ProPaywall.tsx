@@ -14,7 +14,9 @@ import {
   type ProProductId,
   type StoreProduct,
 } from "@/lib/storekit";
-import { WORLD } from "@/data/worldCopy";
+import { GUILD_PERKS, WORLD } from "@/data/worldCopy";
+import { APPLE_STANDARD_EULA_URL, openExternal, openLegal } from "@/lib/legal";
+import { useAppState } from "./AppState";
 import { CloseIcon, CheckIcon } from "./Icons";
 import type { ToastState } from "./Toast";
 import { track } from "@/lib/telemetry";
@@ -30,7 +32,7 @@ const REASON_COPY: Record<PaywallReason, { title: string; lead: string }> = {
   },
   "hi-res-download": {
     title: `Extract the ${WORLD.masterFile}`,
-    lead: "Get the museum's original scan instead of the 2000px version.",
+    lead: "Get the museum's largest original image instead of the 2000px version.",
   },
   settings: {
     title: WORLD.explorersGuild,
@@ -40,35 +42,31 @@ const REASON_COPY: Record<PaywallReason, { title: string; lead: string }> = {
     title: "Publish with the Guild",
     lead: `Uploading artwork is part of ${WORLD.explorersGuild}. Subscribe to submit work for review.`,
   },
-  discover: {
-    title: WORLD.discoverGuildTitle,
-    lead: WORLD.discoverGuildLead,
-  },
 };
 
-const PERKS = [
-  `${WORLD.unchartedArchives} — play as long as you can keep answering`,
-  `Every age and empire trial beyond Ancient Egypt`,
-  `Extract uncompressed ${WORLD.masterFile}s straight from the museum scan`,
-];
+/** "year" → "year", for "then $159.99/year". */
+function perPeriod(period: string): string {
+  return period ? `/${period}` : "";
+}
 
 interface ProPaywallProps {
   /** `null` keeps the sheet closed. */
   reason: PaywallReason | null;
   onClose: () => void;
   onSubscribed: (subscription: SubscriptionState) => void;
-  onShowTerms: () => void;
   showToast: (message: string, variant?: ToastState["variant"]) => void;
 }
 
 /**
- * Narsil Pro paywall.
+ * The Explorer's Guild paywall.
  *
  * The layout is shaped by App Review guideline 3.1.2 as much as by design: a
  * subscription paywall MUST show the title, duration, price and an auto-renew
- * disclosure, and MUST link to Terms and Privacy and offer Restore Purchases.
- * Missing any of those is the most common reason a first submission is
- * rejected, so none of it is optional decoration.
+ * disclosure, and MUST link to Terms of Use and the Privacy Policy and offer
+ * Restore Purchases. None of it is optional decoration.
+ *
+ * Guests can buy here without an account (5.1.1(v)); the sheet says an
+ * account is optional and only adds access on other devices.
  *
  * Prices are never formatted here — `displayPrice` comes from StoreKit already
  * localised to the user's storefront currency. Formatting it ourselves would
@@ -78,9 +76,9 @@ export default function ProPaywall({
   reason,
   onClose,
   onSubscribed,
-  onShowTerms,
   showToast,
 }: ProPaywallProps) {
+  const { isGuest } = useAppState();
   const [products, setProducts] = useState<StoreProduct[]>([]);
   const [selected, setSelected] = useState<ProProductId>(PRO_ANNUAL);
   const [busy, setBusy] = useState(false);
@@ -131,7 +129,11 @@ export default function ProPaywall({
       if (outcome.result === "cancelled") return; // silent — a normal choice
       track("pro_subscribed", { product: selected });
       onSubscribed(outcome.subscription);
-      showToast(`${WORLD.explorersGuild} is active`);
+      showToast(
+        isGuest
+          ? `${WORLD.explorersGuild} is active. Create a free account any time to use it on your other devices.`
+          : `${WORLD.explorersGuild} is active`,
+      );
       onClose();
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Purchase failed");
@@ -149,7 +151,7 @@ export default function ProPaywall({
         showToast(`${WORLD.explorersGuild} restored`);
         onClose();
       } else {
-        showToast("No previous subscription found on this Apple ID");
+        showToast("No subscription found on this Apple Account");
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Restore failed");
@@ -207,7 +209,7 @@ export default function ProPaywall({
             </header>
 
             <ul className="mb-6 space-y-2.5">
-              {PERKS.map((perk) => (
+              {GUILD_PERKS.map((perk) => (
                 <li key={perk} className="flex items-start gap-3 text-sm">
                   <span className="mt-0.5 shrink-0 text-amber-300">
                     <CheckIcon />
@@ -219,7 +221,7 @@ export default function ProPaywall({
 
             {!available ? (
               <p className="rounded-2xl bg-white/5 p-4 text-center text-sm text-white/60">
-                {WORLD.explorersGuild} is available on iPhone and iPad.
+                {WORLD.explorersGuild} is available in the Narsil iPhone app.
               </p>
             ) : loading ? (
               <p className="py-6 text-center text-sm text-white/50">
@@ -270,6 +272,15 @@ export default function ProPaywall({
                   })}
                 </div>
 
+                {/* With a free trial, the price billed afterwards must be the
+                    most prominent pricing element — never just "free". */}
+                {chosen && trialDays > 0 && (
+                  <p className="mb-3 text-center text-sm font-semibold text-white">
+                    {trialDays} days free, then {chosen.displayPrice}
+                    {perPeriod(chosen.period)}
+                  </p>
+                )}
+
                 <button
                   type="button"
                   onClick={handleSubscribe}
@@ -279,9 +290,20 @@ export default function ProPaywall({
                   {busy
                     ? "Working…"
                     : trialDays > 0
-                      ? `Start ${trialDays}-day free trial`
-                      : "Subscribe"}
+                      ? "Start free trial"
+                      : chosen
+                        ? `Subscribe for ${chosen.displayPrice}${perPeriod(chosen.period)}`
+                        : "Subscribe"}
                 </button>
+
+                {/* Buying never requires an account (guideline 5.1.1(v)). */}
+                {isGuest && (
+                  <p className="mt-3 text-center text-[12px] leading-relaxed text-white/55">
+                    No account needed. Your membership is tied to your Apple
+                    Account. You can create a free Narsil account any time to
+                    use it on your other devices.
+                  </p>
+                )}
 
                 {/* Guideline 3.1.2 — the auto-renew terms must be on this screen,
                     not only in the App Store listing. */}
@@ -289,14 +311,15 @@ export default function ProPaywall({
                   {chosen
                     ? `${chosen.displayName} renews automatically at ${chosen.displayPrice} per ${chosen.period} until cancelled. `
                     : "Your subscription renews automatically until cancelled. "}
-                  Payment is charged to your Apple ID at confirmation of purchase.
+                  Payment is charged to your Apple Account at confirmation of
+                  purchase.
                   {trialDays > 0 &&
                     ` Any unused portion of a free trial is forfeited when you purchase a subscription.`}{" "}
-                  Cancel any time in Settings → Apple ID → Subscriptions, at
+                  Cancel any time in Settings → [your name] → Subscriptions, at
                   least 24 hours before the current period ends.
                 </p>
 
-                <div className="mt-4 flex items-center justify-center gap-4 text-xs text-white/50">
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-white/50">
                   <button
                     type="button"
                     onClick={handleRestore}
@@ -308,10 +331,18 @@ export default function ProPaywall({
                   <span aria-hidden>·</span>
                   <button
                     type="button"
-                    onClick={onShowTerms}
+                    onClick={() => void openExternal(APPLE_STANDARD_EULA_URL)}
                     className="underline underline-offset-2"
                   >
-                    Terms &amp; Privacy
+                    Terms of Use (EULA)
+                  </button>
+                  <span aria-hidden>·</span>
+                  <button
+                    type="button"
+                    onClick={() => void openLegal("privacy")}
+                    className="underline underline-offset-2"
+                  >
+                    Privacy Policy
                   </button>
                 </div>
               </>

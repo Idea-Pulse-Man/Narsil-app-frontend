@@ -141,8 +141,8 @@ function OnboardingWelcome({ onContinue }: { onContinue: () => void }) {
         className="absolute inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+1.75rem)] px-8"
       >
         <p className="mx-auto max-w-[19rem] text-center text-[15px] leading-relaxed text-white/75 drop-shadow-md">
-          Public-domain masterpieces and living artists, side by side — with the
-          stories behind them.
+          Public-domain masterpieces from the world&apos;s great museums — with
+          the stories behind them.
         </p>
         <p className="mx-auto mt-3 max-w-[19rem] text-center text-[14px] leading-relaxed text-white/50">
           First we&apos;ll ask what you love. Then a short tour of how to move

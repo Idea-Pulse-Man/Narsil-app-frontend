@@ -12,6 +12,7 @@ import { Capacitor } from "@capacitor/core";
 import { API_URL } from "./api";
 import { ngrokFetch } from "./ngrok";
 import { supabase } from "./supabase";
+import { ensureSession } from "./userData";
 
 const STRIPE_KEY = import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY as
   | string
@@ -108,11 +109,21 @@ export interface OrderStatus {
   printfulOrderId: string | null;
 }
 
+/**
+ * The session to order with. Guests order with their anonymous guest session
+ * — no sign-up needed (App Review 5.1.1(v)) — which is created here if the
+ * launch-time one never finished.
+ */
 async function accessToken(): Promise<string> {
-  if (!supabase) throw new Error("Sign in to order a canvas.");
-  const { data } = await supabase.auth.getSession();
+  const unavailable = "Couldn't start checkout. Check your connection and try again.";
+  if (!supabase) throw new Error(unavailable);
+  let { data } = await supabase.auth.getSession();
+  if (!data.session) {
+    await ensureSession();
+    ({ data } = await supabase.auth.getSession());
+  }
   const token = data.session?.access_token;
-  if (!token) throw new Error("Sign in to order a canvas.");
+  if (!token) throw new Error(unavailable);
   return token;
 }
 
@@ -144,6 +155,8 @@ export function createPaymentIntent(input: {
   size: "Small" | "Medium" | "Large";
   addressId: string;
   product?: "canvas" | "poster";
+  /** Guests only: where Stripe sends the receipt (accounts use their email). */
+  receiptEmail?: string;
 }): Promise<CheckoutIntent> {
   return postJson<CheckoutIntent>("/api/checkout/payment-intent", input);
 }

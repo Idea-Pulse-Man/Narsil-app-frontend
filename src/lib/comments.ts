@@ -2,13 +2,15 @@
  * Art Discussion comments.
  * ---------------------------------------------------------------------------
  * Public per-artwork threads backed by Supabase (`comments` table). Anyone can
- * read a work's comments; a signed-in user — including anonymous guests, who
- * have the `authenticated` role — can post and delete their OWN.
+ * read a work's comments (minus authors they blocked); a signed-in member with
+ * a real account can post and delete their OWN. Guests can read, report and
+ * block, but not post (supabase/moderation.sql).
  *
  * Author name/avatar are snapshotted onto each row at post time because
  * `profiles` is owner-only readable and cannot back a public thread via a join.
  *
- * Requires the `comments` table + RLS: run `supabase/comments.sql`.
+ * Requires the `comments` table + RLS: run `supabase/comments.sql`, then
+ * `supabase/moderation.sql` (word filter, reports, blocks).
  */
 
 import { supabase } from "./supabase";

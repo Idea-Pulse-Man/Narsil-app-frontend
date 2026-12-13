@@ -6,8 +6,10 @@ import { useAppState } from "./AppState";
 import ZoomableImage, { type ZoomableImageHandle } from "./ZoomableImage";
 import HistoryPlacard from "./HistoryPlacard";
 import ArtDiscussion from "./ArtDiscussion";
+import ReportSheet from "./ReportSheet";
 import {
   CloseIcon,
+  FlagIcon,
   HeartIcon,
   BookmarkIcon,
   DownloadIcon,
@@ -82,6 +84,9 @@ export default function ArtworkViewer({
   const [zoomed, setZoomed] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const [discussionOpen, setDiscussionOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  /** Member uploads are user-generated content, so they can be reported (1.2). */
+  const reportable = artwork.origin === "artist-original";
   // Live offset of a swipe-down-to-dismiss drag; 0 when idle or settling back.
   const [dragY, setDragY] = useState(0);
   const [dragging, setDragging] = useState(false);
@@ -96,6 +101,7 @@ export default function ArtworkViewer({
       setZoomed(false);
       setInfoOpen(false);
       setDiscussionOpen(false);
+      setReportOpen(false);
       setDragY(0);
       setDragging(false);
     }
@@ -255,13 +261,25 @@ export default function ArtworkViewer({
                   exit={{ opacity: 0, y: 12 }}
                   className="absolute inset-x-0 bottom-0 z-10 flex flex-col items-center gap-4 bg-gradient-to-t from-black/65 to-transparent px-4 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] pt-10"
                 >
-                  <button
-                    onClick={() => setInfoOpen(true)}
-                    className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-black/35 px-4 py-2 text-xs font-medium text-white/90 backdrop-blur-md transition-colors hover:bg-black/55"
-                  >
-                    <ChevronUpIcon className="h-4 w-4" />
-                    View details
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => setInfoOpen(true)}
+                      className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-black/35 px-4 py-2 text-xs font-medium text-white/90 backdrop-blur-md transition-colors hover:bg-black/55"
+                    >
+                      <ChevronUpIcon className="h-4 w-4" />
+                      View details
+                    </button>
+                    {reportable && (
+                      <button
+                        onClick={() => setReportOpen(true)}
+                        aria-label="Report this work"
+                        className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/35 px-3 py-2 text-xs font-medium text-white/75 backdrop-blur-md transition-colors hover:bg-black/55"
+                      >
+                        <FlagIcon className="h-3.5 w-3.5" />
+                        Report
+                      </button>
+                    )}
+                  </div>
   
                   <div className="flex items-center gap-3">
                     <ActionButton
@@ -321,6 +339,14 @@ export default function ArtworkViewer({
             artwork={artwork}
             open={discussionOpen}
             onClose={() => setDiscussionOpen(false)}
+          />
+
+          <ReportSheet
+            target={
+              reportOpen ? { type: "artwork", id: artwork.id, label: artwork.title } : null
+            }
+            onClose={() => setReportOpen(false)}
+            showToast={showToast}
           />
         </motion.div>
       )}
