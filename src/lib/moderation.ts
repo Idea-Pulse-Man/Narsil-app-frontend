@@ -8,6 +8,7 @@
  * also rejects slurs and strong profanity when a comment is posted.
  */
 import { supabase } from "./supabase";
+import { API_URL } from "./api";
 
 export type ReportTarget = "comment" | "artwork" | "user";
 
@@ -57,6 +58,23 @@ export async function reportContent(input: {
   if (error && error.code !== UNIQUE_VIOLATION) {
     console.warn("Supabase: report failed.", error.message);
     throw new Error("Couldn't send the report. Please try again, or email us from Profile → Contact admin.");
+  }
+  // Tell the moderators now rather than whenever they next open the console.
+  // Best-effort: the report itself is already saved.
+  if (!error) void alertModerators();
+}
+
+async function alertModerators(): Promise<void> {
+  try {
+    const { data } = await client().auth.getSession();
+    const token = data.session?.access_token;
+    if (!token) return;
+    await fetch(`${API_URL}/api/me/reported`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  } catch {
+    /* the admin console still shows the report */
   }
 }
 

@@ -289,40 +289,6 @@ export const artists: Artist[] = [
     likes: 1400000,
     saves: 480000,
   },
-
-  // ── Sample freelance creators (future posting feature) ──────────────
-  {
-    id: "aurora-vane",
-    name: "Aurora Vane",
-    initials: "AV",
-    profileType: "freelance",
-    lifespan: "Joined 2025",
-    nationality: "Independent · Lisbon",
-    period: "Contemporary",
-    style: "Geometric Abstraction",
-    knownFor: "Rhythmic color fields and concentric studies",
-    bio: "A contemporary abstract painter exploring color as rhythm. Aurora posts process studies and finished works directly to Narsil, building a following one canvas at a time.",
-    followers: 8400,
-    likes: 31200,
-    saves: 9700,
-    accent: "#7c5cff",
-  },
-  {
-    id: "mateo-cruz",
-    name: "Mateo Cruz",
-    initials: "MC",
-    profileType: "freelance",
-    lifespan: "Joined 2024",
-    nationality: "Independent · Mexico City",
-    period: "Contemporary",
-    style: "Minimal Suprematism",
-    knownFor: "Spare geometric compositions and bold negative space",
-    bio: "A self-taught minimalist working in the lineage of early abstraction. Mateo sells limited canvas runs and shares studio notes with his Narsil community.",
-    followers: 5100,
-    likes: 18900,
-    saves: 6200,
-    accent: "#2f9e74",
-  },
 ];
 
 /**

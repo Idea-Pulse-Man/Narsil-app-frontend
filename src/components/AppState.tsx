@@ -7,9 +7,10 @@ import {
   useRef,
   useState,
 } from "react";
-import type { User } from "@supabase/supabase-js";
+import { isAuthApiError, type User } from "@supabase/supabase-js";
 import type { Artwork } from "@/data";
 import { STORAGE_KEYS, readJSON, writeJSON } from "@/lib/storage";
+import { clearAccountData } from "@/lib/accountData";
 import {
   hasTastePreferences,
   type FeedMatchMode,
@@ -32,6 +33,7 @@ import {
   acceptTermsRemote,
   syncOnboardingRemote,
   setAvatarRemote,
+  setDisplayNameRemote,
   type CollectionKind,
   type Profile,
 } from "@/lib/userData";
@@ -147,10 +149,23 @@ interface AppStateValue {
   profile: Profile | null;
   /** Upload a photo and persist it as the signed-in user's avatar. */
   setAvatar: (file: File) => Promise<void>;
+  /** Change the public display name (comments, Hall boards). */
+  setDisplayName: (name: string) => Promise<void>;
   /** True when there is no real (non-anonymous) account signed in. */
   isGuest: boolean;
-  /** Sign the current user out. */
-  signOut: () => Promise<void>;
+  /**
+   * True once we know whether the signed-in member is an admin: their
+   * profile loaded, the lookup failed, or it timed out. Guests are always
+   * resolved. The shell waits on this, never on the profile itself, so a
+   * failed lookup (offline launch) can't hold the splash screen forever.
+   */
+  roleResolved: boolean;
+  /**
+   * Sign the current user out and return to a guest session. Per-account
+   * data cached on the device goes with them; `deleteData` (after account
+   * deletion) also clears personal choices such as taste preferences.
+   */
+  signOut: (opts?: { deleteData?: boolean }) => Promise<void>;
 
   /**
    * Narsil Pro entitlement, as reported by the backend. Use `isPro` to decide
@@ -164,6 +179,12 @@ interface AppStateValue {
   setSubscription: (subscription: SubscriptionState) => void;
   /** Re-read entitlement from the backend (after a purchase, or on resume). */
   refreshSubscription: () => Promise<void>;
+  /**
+   * Re-send the device's App Store entitlements to the backend, now and again
+   * shortly after if the Guild still isn't active. Used when Apple took a
+   * payment that our server couldn't confirm at the time.
+   */
+  resyncSubscription: () => void;
 
   /**
    * The paywall lives here rather than being prop-drilled: the things that
@@ -187,6 +208,46 @@ interface AppStateValue {
 
 const AppStateContext = createContext<AppStateValue | null>(null);
 
+/**
+ * How long a signed-in launch waits for the profile (which carries the admin
+ * role) before showing the member app anyway. Admin access is enforced by
+ * the server, so guessing "member" can't expose anything.
+ */
+const ROLE_LOOKUP_TIMEOUT_MS = 8000;
+
+interface GuestLists {
+  saved: string[];
+  liked: string[];
+  following: string[];
+}
+
+function readGuestLists(): GuestLists {
+  return {
+    saved: readJSON<string[]>(STORAGE_KEYS.saved, []),
+    liked: readJSON<string[]>(STORAGE_KEYS.liked, []),
+    following: readJSON<string[]>(STORAGE_KEYS.following, []),
+  };
+}
+
+/**
+ * The account's lists plus whatever the guest had, with the guest's extras
+ * written to the account (best-effort; each write fails soft).
+ */
+function carryGuestListsInto<T extends GuestLists>(remote: T, guest: GuestLists): T {
+  const add = (have: string[], extra: string[], write: (id: string) => void) => {
+    const seen = new Set(have);
+    const missing = extra.filter((id) => !seen.has(id));
+    for (const id of missing) write(id);
+    return [...have, ...missing];
+  };
+  return {
+    ...remote,
+    saved: add(remote.saved, guest.saved, (id) => void setCollection("saved", id, true)),
+    liked: add(remote.liked, guest.liked, (id) => void setCollection("liked", id, true)),
+    following: add(remote.following, guest.following, (id) => void setFollow(id, true)),
+  };
+}
+
 export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [saved, setSaved] = useState<string[]>([]);
@@ -208,13 +269,13 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [proPrompt, setProPrompt] = useState<PaywallReason | null>(null);
   const [downloadRequest, setDownloadRequest] = useState<Artwork | null>(null);
   const [authPrompt, setAuthPrompt] = useState(false);
+  /** The user whose profile lookup finished (loaded, failed or timed out). */
+  const [roleCheckedFor, setRoleCheckedFor] = useState<string | null>(null);
 
   // True once a Supabase (anonymous) session exists — gates cloud writes.
   const cloudReady = useRef(false);
   /** Skip duplicate cloud pulls when ensureSession and INITIAL_SESSION race. */
   const hydratedUserIdRef = useRef<string | null>(null);
-  /** Users whose device entitlements were already re-sent this session. */
-  const entitlementSyncedFor = useRef<Set<string>>(new Set());
 
   // Union incoming ids into the local seen set (and cache) without dropping any.
   const mergeSeen = useCallback((ids: string[]) => {
@@ -272,7 +333,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const hydrateFromCloud = useCallback(
-    async (userId: string, opts?: { includeProfile?: boolean; user?: User | null }) => {
+    async (
+      userId: string,
+      opts?: { includeProfile?: boolean; user?: User | null; carryOver?: GuestLists },
+    ) => {
       if (hydratedUserIdRef.current === userId) return;
       hydratedUserIdRef.current = userId;
       cloudReady.current = true;
@@ -284,13 +348,17 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         fetchProfile(),
       ]);
       mergeSeen(remoteSeen);
-      applyRemoteUserData(remote);
+      applyRemoteUserData(
+        remote && opts?.carryOver ? carryGuestListsInto(remote, opts.carryOver) : remote,
+      );
       if (profile) {
         setProfile(profile);
         applyProfileOnboarding(profile);
       } else if (opts?.includeProfile && opts.user && !opts.user.is_anonymous) {
         setProfile(null);
       }
+      // Loaded or not, the lookup is over — never leave the shell waiting.
+      setRoleCheckedFor(userId);
     },
     [applyRemoteUserData, applyProfileOnboarding, mergeSeen],
   );
@@ -346,14 +414,22 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         // read the current user, so a fresh confirmation lands as signed-in.
         await completeAuthFromUrl();
 
-        // `getUser()` validates the token over the network, so it throws
-        // `TypeError: Failed to fetch` when offline or behind a blocking proxy.
-        // Fall back to the cached session (read locally, no network) so the user
-        // still appears signed in and the app keeps working instead of crashing.
+        // `getUser()` validates the token over the network. Offline (or behind
+        // a blocking proxy) it does NOT throw: it returns `{ user: null, error }`.
+        // Only an answer from the auth server itself (invalid or deleted user)
+        // means "nobody is signed in"; any other failure falls back to the
+        // cached session, read locally, so a member stays a member offline.
+        // (Treating a network error as "signed out" showed members as guests,
+        // and their "Delete my data" then deleted the real account.)
         let currentUser: User | null = null;
         try {
-          const { data } = await supabase.auth.getUser();
-          currentUser = data.user ?? null;
+          const { data, error } = await supabase.auth.getUser();
+          if (!error) {
+            currentUser = data.user ?? null;
+          } else if (!isAuthApiError(error)) {
+            const { data: cached } = await supabase.auth.getSession();
+            currentUser = cached.session?.user ?? null;
+          }
         } catch {
           const { data } = await supabase.auth.getSession();
           currentUser = data.session?.user ?? null;
@@ -366,6 +442,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           if (!cancelled) {
             setProfile(p);
             if (p) applyProfileOnboarding(p);
+            // A failed lookup (offline, slow network) returns null; the shell
+            // must still open rather than wait for a role that isn't coming.
+            setRoleCheckedFor(currentUser.id);
           }
         }
       } catch (err) {
@@ -377,9 +456,23 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       }
     })();
 
+    // Who was signed in before this event — to tell a guest becoming a member.
+    let previousUser: User | null = null;
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
       const nextUser = session?.user ?? null;
+      const before = previousUser;
+      previousUser = nextUser;
       setUser(nextUser);
+      if (!nextUser && event !== "SIGNED_OUT") {
+        // INITIAL_SESSION without a session: either a true first launch
+        // (nothing cached) or a token refresh that failed offline, where the
+        // session is still stored and TOKEN_REFRESHED follows once the network
+        // is back. Keep the cached lists either way; only a real sign-out
+        // (SIGNED_OUT, also emitted when the server revokes the session)
+        // clears them.
+        cloudReady.current = false;
+        return;
+      }
       if (!nextUser) {
         cloudReady.current = false;
         hydratedUserIdRef.current = null;
@@ -396,9 +489,18 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       if (event === "INITIAL_SESSION" && hydratedUserIdRef.current === nextUser.id) {
         return;
       }
+      // A guest who signs in with Apple, Google or an existing email account
+      // gets a NEW user id (only a fresh email sign-up upgrades the guest in
+      // place). Their Vault, likes and follows would otherwise be replaced by
+      // the account's empty lists, although sign-in promises to keep them.
+      const carryOver =
+        before?.is_anonymous && !nextUser.is_anonymous && before.id !== nextUser.id
+          ? readGuestLists()
+          : undefined;
       void hydrateFromCloud(nextUser.id, {
         includeProfile: true,
         user: nextUser,
+        carryOver,
       });
     });
 
@@ -416,11 +518,23 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     setAuthPrompt(false);
   }, []);
 
-  const signOut = useCallback(async () => {
+  const signOut = useCallback(async (opts?: { deleteData?: boolean }) => {
     setAuthPrompt(false);
     // Stay in the museum as a guest — do not re-open the first-launch auth gate.
     setAuthSeen(true);
     writeJSON(STORAGE_KEYS.authSeen, true);
+    // The account's cached data leaves with it, before the guest session
+    // that follows can merge it in and upload it under its own id.
+    clearAccountData({ personal: opts?.deleteData });
+    setSaved([]);
+    setLiked([]);
+    setFollowing([]);
+    setSeen([]);
+    if (opts?.deleteData) {
+      setPreferences(EMPTY_PREFS);
+      setFeedMatchModeState("normal");
+      setFeedMatchModeManual(false);
+    }
     await authSignOut();
     await ensureSession();
   }, []);
@@ -440,6 +554,20 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     });
   }, [user]);
 
+  const setDisplayName = useCallback(async (name: string) => {
+    const fullName = await setDisplayNameRemote(name);
+    setProfile((prev) => {
+      if (prev) return { ...prev, full_name: fullName };
+      if (!user) return prev;
+      return {
+        id: user.id,
+        full_name: fullName,
+        email: user.email ?? null,
+        avatar_url: null,
+      };
+    });
+  }, [user]);
+
   const markAuthSeen = useCallback(() => {
     setAuthSeen(true);
     writeJSON(STORAGE_KEYS.authSeen, true);
@@ -454,6 +582,17 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const isAdmin = profile?.role === "admin";
+
+  // A profile lookup that neither loads nor fails (a stalled request) still
+  // ends: after ROLE_LOOKUP_TIMEOUT_MS the member app opens.
+  const memberId = user && !user.is_anonymous ? user.id : null;
+  useEffect(() => {
+    if (!memberId) return;
+    const timer = setTimeout(() => setRoleCheckedFor(memberId), ROLE_LOOKUP_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [memberId]);
+  const roleResolved =
+    !memberId || roleCheckedFor === memberId || profile?.id === memberId;
 
   const markSeen = useCallback((id: string) => {
     setSeen((prev) => {
@@ -534,8 +673,47 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refreshSubscription = useCallback(async () => {
-    setSubscription(await fetchSubscription());
+    // A failed read keeps what we had: a member on a flaky connection must
+    // not drop to the free tier for the rest of the session.
+    const state = await fetchSubscription();
+    if (state) setSubscription(state);
   }, []);
+
+  /**
+   * Fetch, then re-send the device's App Store entitlements if the server
+   * doesn't show the Guild. Silent (no password prompt) and never throws.
+   */
+  const syncNow = useCallback(async (): Promise<boolean> => {
+    const state = await fetchSubscription();
+    if (state) setSubscription(state);
+    if (state?.active) return true;
+    const synced = await syncEntitlements();
+    if (synced.active) {
+      setSubscription(synced);
+      return true;
+    }
+    return false;
+  }, []);
+
+  const resyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const resyncSubscription = useCallback(() => {
+    if (resyncTimer.current) clearTimeout(resyncTimer.current);
+    const delays = [0, 15_000, 45_000, 120_000];
+    const step = (i: number) => {
+      resyncTimer.current = setTimeout(() => {
+        void syncNow().then((ok) => {
+          if (!ok && i + 1 < delays.length) step(i + 1);
+        });
+      }, delays[i]);
+    };
+    step(0);
+  }, [syncNow]);
+  useEffect(
+    () => () => {
+      if (resyncTimer.current) clearTimeout(resyncTimer.current);
+    },
+    [],
+  );
 
   /**
    * Open the paywall — for guests too. Apple rejected build 1.0 (3) under
@@ -600,9 +778,15 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
    * Guild badge that the server then refuses to honour.
    *
    * When the server has no Guild for this user, the device's own App Store
-   * entitlements are re-sent once (silently, no password prompt). That is
-   * what carries a guest's purchase into an account created later, and
-   * restores the Guild after a reinstall, without pressing Restore.
+   * entitlements are re-sent (silently, no password prompt). That is what
+   * carries a guest's purchase into an account created later, and restores
+   * the Guild after a reinstall, without pressing Restore.
+   *
+   * It runs on EVERY change of user, not once per user per session: the
+   * server moves the subscription to whoever last sent it, so signing out
+   * hands it to the new guest session, and signing back in must take it
+   * back. (Once-per-session left a member who signed out and in again on
+   * the free tier until they relaunched or pressed Restore.)
    */
   const userId = user?.id ?? null;
   useEffect(() => {
@@ -612,9 +796,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     void (async () => {
       const state = await fetchSubscription();
       if (cancelled) return;
-      setSubscription(state);
-      if (state.active || entitlementSyncedFor.current.has(userId)) return;
-      entitlementSyncedFor.current.add(userId);
+      if (state) setSubscription(state);
+      if (state?.active) return;
       const synced = await syncEntitlements();
       if (!cancelled && synced.active) setSubscription(synced);
     })();
@@ -622,6 +805,22 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       cancelled = true;
     };
   }, [userId]);
+
+  /**
+   * Coming back to the app re-checks the Guild when it isn't active: covers a
+   * purchase our server couldn't confirm at the time, a renewal or an Ask to
+   * Buy approval that landed while the app was in the background, and a
+   * launch that happened offline.
+   */
+  const subscriptionActive = subscription.active;
+  useEffect(() => {
+    if (!userId || subscriptionActive) return;
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void syncNow();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [userId, subscriptionActive, syncNow]);
 
   // Purchases that finish outside the purchase sheet (Ask to Buy approval,
   // offer codes, renewals) are verified and applied as they arrive.
@@ -750,12 +949,15 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       user,
       profile,
       setAvatar,
+      setDisplayName,
       isGuest: !user || user.is_anonymous === true,
+      roleResolved,
       signOut,
       subscription,
       isPro: subscription.active,
       setSubscription,
       refreshSubscription,
+      resyncSubscription,
       proPrompt,
       requestPro,
       dismissPro,
@@ -800,10 +1002,13 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       user,
       profile,
       setAvatar,
+      setDisplayName,
+      roleResolved,
       signOut,
       subscription,
       setSubscription,
       refreshSubscription,
+      resyncSubscription,
       proPrompt,
       requestPro,
       dismissPro,

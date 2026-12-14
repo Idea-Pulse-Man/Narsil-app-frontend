@@ -73,11 +73,8 @@ begin
       t.points,
       rank() over (order by t.points desc, t.last_at asc, t.user_id asc) as rank,
       coalesce(qp.level_id, 0) as level_id,
-      coalesce(
-        nullif(trim(p.full_name), ''),
-        split_part(coalesce(p.email, ''), '@', 1),
-        'Member'
-      ) as display_name,
+      -- Public name: never the email address or its prefix (guideline 5.1.2).
+      coalesce(nullif(trim(p.full_name), ''), 'Member') as display_name,
       p.avatar_url
     from totals t
     left join public.profiles p on p.id = t.user_id
@@ -169,11 +166,8 @@ begin
       t.points,
       rank() over (order by t.points desc, t.last_at asc, t.user_id asc) as rank,
       coalesce(qp.level_id, 0) as level_id,
-      coalesce(
-        nullif(trim(p.full_name), ''),
-        split_part(coalesce(p.email, ''), '@', 1),
-        'Member'
-      ) as display_name,
+      -- Public name: never the email address or its prefix (guideline 5.1.2).
+      coalesce(nullif(trim(p.full_name), ''), 'Member') as display_name,
       p.avatar_url
     from totals t
     left join public.profiles p on p.id = t.user_id

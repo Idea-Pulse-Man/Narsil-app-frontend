@@ -8,6 +8,7 @@ import {
   type ReportTarget,
 } from "@/lib/moderation";
 import type { ToastState } from "./Toast";
+import { sheetPanelScrollClass } from "./artwork-layout";
 
 interface ReportSheetProps {
   /** What is being reported; `null` keeps the sheet closed. */
@@ -49,7 +50,7 @@ export default function ReportSheet({ target, onClose, showToast }: ReportSheetP
           onClick={() => !busy && onClose()}
         >
           <motion.section
-            className="w-full max-w-md rounded-t-3xl bg-[#1b1b1f] px-5 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] pt-5 text-white"
+            className={`w-full max-w-md rounded-t-3xl bg-[#1b1b1f] px-5 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] pt-5 text-white ${sheetPanelScrollClass}`}
             initial={{ y: "100%" }}
             animate={{ y: 0 }}
             exit={{ y: "100%" }}

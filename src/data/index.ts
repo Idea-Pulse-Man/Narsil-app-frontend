@@ -106,8 +106,8 @@ export const getArtworksByArtist = (artistId: string): Artwork[] =>
 
 /**
  * The artist's profile portrait, if one exists. Returns undefined when the
- * artist has no portrait so the UI falls back to their initials (e.g. "Aurora
- * Vane" → "AV") rather than borrowing an artwork image.
+ * artist has no portrait so the UI falls back to their initials (e.g. "Jan
+ * Steen" → "JS") rather than borrowing an artwork image.
  */
 export const getArtistAvatar = (artistId: string): string | undefined => {
   return artistMap[artistId]?.avatar;

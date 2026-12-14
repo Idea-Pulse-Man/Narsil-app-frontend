@@ -30,6 +30,9 @@ export const LEGAL_URLS: Record<LegalPage, string> = {
 export const APPLE_STANDARD_EULA_URL =
   "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/";
 
+/** Licence of Wikipedia text (artist bios), linked wherever a bio is shown. */
+export const CC_BY_SA_URL = "https://creativecommons.org/licenses/by-sa/4.0/";
+
 /** Open a URL in the in-app browser on iOS, or a new tab on the web. */
 export async function openExternal(url: string): Promise<void> {
   if (Capacitor.isNativePlatform()) {

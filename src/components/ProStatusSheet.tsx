@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Browser } from "@capacitor/browser";
 import {
-  APPLE_SUBSCRIPTIONS_URL,
   formatRenewal,
+  manageSubscription,
   planLabel,
   restorePurchases,
 } from "@/lib/subscription";
@@ -11,6 +10,7 @@ import { GUILD_PERKS, WORLD } from "@/data/worldCopy";
 import { useAppState } from "./AppState";
 import { CloseIcon, CheckIcon } from "./Icons";
 import type { ToastState } from "./Toast";
+import { sheetPanelScrollClass } from "./artwork-layout";
 
 interface ProStatusSheetProps {
   open: boolean;
@@ -62,15 +62,6 @@ export default function ProStatusSheet({
       ? "Renews on"
       : "Access ends on";
 
-  const openApple = async () => {
-    try {
-      await Browser.open({ url: APPLE_SUBSCRIPTIONS_URL });
-    } catch {
-      // Web / unsupported platform — a normal link still gets there.
-      window.open(APPLE_SUBSCRIPTIONS_URL, "_blank", "noopener");
-    }
-  };
-
   const handleRestore = async () => {
     setBusy(true);
     try {
@@ -103,7 +94,7 @@ export default function ProStatusSheet({
           onClick={onClose}
         >
           <motion.section
-            className="w-full max-w-md rounded-t-3xl bg-[#1b1b1f] px-5 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] pt-5 text-white"
+            className={`w-full max-w-md rounded-t-3xl bg-[#1b1b1f] px-5 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] pt-5 text-white ${sheetPanelScrollClass}`}
             initial={{ y: "100%" }}
             animate={{ y: 0 }}
             exit={{ y: "100%" }}
@@ -173,7 +164,7 @@ export default function ProStatusSheet({
 
             <button
               type="button"
-              onClick={openApple}
+              onClick={() => void manageSubscription()}
               className="w-full rounded-2xl border border-white/12 bg-white/[0.04] py-3.5 text-sm font-medium transition-colors hover:bg-white/[0.08]"
             >
               Manage or cancel in the App Store

@@ -199,6 +199,13 @@ export default function StoryCard({
               <p className="mt-3 max-w-[92%] line-clamp-6 text-[15px] leading-relaxed text-white/85">
                 {artistCard.bio}
               </p>
+              {/* Wikipedia text is CC BY-SA: credited here, linked on the
+                  artist profile ("Meet the artist"). */}
+              {artist?.wikipediaUrl ? (
+                <p className="mt-1.5 text-[11px] text-white/50">
+                  Bio from Wikipedia · CC BY-SA
+                </p>
+              ) : null}
 
               {backdropTitle ? (
                 <p className="mt-2 max-w-[92%] truncate text-[11px] text-white/50">

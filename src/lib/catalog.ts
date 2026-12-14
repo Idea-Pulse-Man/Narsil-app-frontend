@@ -32,14 +32,18 @@ export const CATALOG_BATCH_SIZE = 80;
 export const CATALOG_PREVIEW_COUNT = 150;
 const ARTIST_IN_BATCH = 80;
 
-/** Browse payload for feed, shop, search, and saved lookups. Includes placard copy. */
+/**
+ * Browse payload for feed, shop, search, and saved lookups. Includes placard
+ * copy, and the museum original's URL and size: the download sheet needs
+ * them to know whether a Master File exists and how big it really is.
+ */
 const ARTWORK_PREVIEW_COLUMNS =
-  "id, title, image_url, artist_id, category, origin, year, period, medium, source, accent, tags, empire, like_count, save_count, featured, hidden, for_sale, description, ai_description";
+  "id, title, image_url, artist_id, category, origin, year, period, medium, source, accent, tags, empire, like_count, save_count, featured, hidden, for_sale, description, ai_description, source_image_url, image_width, image_height";
 
 const ARTWORK_FULL_COLUMNS = ARTWORK_PREVIEW_COLUMNS;
 
 const ARTIST_PREVIEW_COLUMNS =
-  "id, name, initials, profile_type, avatar_url, lifespan, nationality, period, style, known_for, accent, followers, likes, saves, profile_ready";
+  "id, name, initials, profile_type, avatar_url, lifespan, nationality, period, style, known_for, accent, followers, likes, saves, profile_ready, wikipedia_url";
 
 const ARTIST_FULL_COLUMNS =
   `${ARTIST_PREVIEW_COLUMNS}, famous_works, bio, sell_opt_in, revenue_share_pct`;
@@ -70,6 +74,9 @@ interface ArtworkRow {
   hidden: boolean | null;
   for_sale: boolean | null;
   ai_description?: string | null;
+  source_image_url?: string | null;
+  image_width?: number | null;
+  image_height?: number | null;
 }
 
 interface ArtistRow {
@@ -86,6 +93,7 @@ interface ArtistRow {
   known_for: string | null;
   famous_works?: string[] | null;
   profile_ready?: boolean | null;
+  wikipedia_url?: string | null;
   accent: string | null;
   followers: number | null;
   likes: number | null;
@@ -137,6 +145,10 @@ function mapArtwork(row: ArtworkRow, communityTags: string[] = []): Artwork | nu
     hidden: row.hidden ?? false,
     forSale: row.for_sale ?? false,
     ...(row.ai_description ? { aiDescription: row.ai_description } : {}),
+    ...(row.source_image_url ? { sourceImage: row.source_image_url } : {}),
+    ...(row.image_width && row.image_height
+      ? { imageWidth: row.image_width, imageHeight: row.image_height }
+      : {}),
     ...(communityTags.length ? { communityTags } : {}),
   };
 }
@@ -165,6 +177,7 @@ function mapArtist(row: ArtistRow): Artist | null {
     ...(row.avatar_url ? { avatar: row.avatar_url } : {}),
     ...(famousWorks.length ? { famousWorks } : {}),
     ...(row.profile_ready ? { profileReady: true } : {}),
+    ...(row.wikipedia_url?.trim() ? { wikipediaUrl: row.wikipedia_url.trim() } : {}),
     sellOptIn: row.sell_opt_in ?? false,
     revenueSharePct: row.revenue_share_pct ?? 30,
   };
@@ -792,6 +805,8 @@ export interface ArtistEngagement {
   /** Biography stored on the artist row, when the For You card has none. */
   bio: string;
   avatarUrl: string | null;
+  /** Wikipedia article the bio came from (credited under the bio). */
+  wikipediaUrl: string | null;
 }
 
 /**
@@ -807,7 +822,7 @@ export async function fetchArtistEngagement(
 
   let artistQuery = supabase
     .from("artists")
-    .select("follower_count, bio, avatar_url")
+    .select("follower_count, bio, avatar_url, wikipedia_url")
     .eq("id", artistId);
   let worksQuery = supabase
     .from("artworks")
@@ -829,6 +844,7 @@ export async function fetchArtistEngagement(
     follower_count?: number | null;
     bio?: string | null;
     avatar_url?: string | null;
+    wikipedia_url?: string | null;
   } | null;
   let likes = 0;
   let saves = 0;
@@ -846,5 +862,6 @@ export async function fetchArtistEngagement(
     saves,
     bio: (row?.bio ?? "").trim(),
     avatarUrl: row?.avatar_url?.trim() || null,
+    wikipediaUrl: row?.wikipedia_url?.trim() || null,
   };
 }

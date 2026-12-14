@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Browser } from "@capacitor/browser";
 import { deleteAccount } from "@/lib/account";
-import { APPLE_SUBSCRIPTIONS_URL } from "@/lib/subscription";
+import { manageSubscription } from "@/lib/subscription";
 import { useAppState } from "./AppState";
 import { CloseIcon } from "./Icons";
 import type { ToastState } from "./Toast";
+import { sheetPanelScrollClass } from "./artwork-layout";
 
 interface DeleteAccountSheetProps {
   open: boolean;
@@ -41,20 +41,14 @@ export default function DeleteAccountSheet({
     onClose();
   };
 
-  const openApple = async () => {
-    try {
-      await Browser.open({ url: APPLE_SUBSCRIPTIONS_URL });
-    } catch {
-      window.open(APPLE_SUBSCRIPTIONS_URL, "_blank", "noopener");
-    }
-  };
-
   const confirm = async () => {
     setBusy(true);
     setError(null);
     try {
       await deleteAccount();
-      await signOut();
+      // Also wipe what this device cached for the account (progress, taste),
+      // so nothing deleted reappears — or is uploaded again — afterwards.
+      await signOut({ deleteData: true });
       setTyped("");
       onClose();
       showToast(isGuest ? "Your data has been deleted" : "Your account has been deleted");
@@ -76,7 +70,7 @@ export default function DeleteAccountSheet({
           onClick={close}
         >
           <motion.section
-            className="w-full max-w-md rounded-t-3xl bg-[#1b1b1f] px-5 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] pt-5 text-white"
+            className={`w-full max-w-md rounded-t-3xl bg-[#1b1b1f] px-5 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] pt-5 text-white ${sheetPanelScrollClass}`}
             initial={{ y: "100%" }}
             animate={{ y: 0 }}
             exit={{ y: "100%" }}
@@ -114,7 +108,7 @@ export default function DeleteAccountSheet({
                 cancel it there.{" "}
                 <button
                   type="button"
-                  onClick={openApple}
+                  onClick={() => void manageSubscription()}
                   className="font-medium underline underline-offset-2"
                 >
                   Cancel in the App Store

@@ -11,6 +11,9 @@
  * Sources (committed):
  *   native/ios/AppIcon-512@2x.png      1024×1024, RGB, no alpha channel
  *   native/ios/splash-2732x2732.png    2732×2732, crest on the app's #14100e
+ *   native/ios/PrivacyInfo.xcprivacy   the app's privacy manifest (copied next
+ *                                      to Info.plist; add it to the App target
+ *                                      once — see native/ios/README.md)
  *
  * No-op on machines without `ios/` (Windows), like patch-ios-info-plist.mjs.
  */
@@ -96,4 +99,13 @@ if (existsSync(splashSet)) {
   console.warn(
     "[install-ios-assets] no Splash.imageset — set the launch image by hand in Xcode",
   );
+}
+
+// --- Privacy manifest: lives beside Info.plist. Xcode only bundles it once
+// the file is part of the App target (a one-time step in the README); after
+// that, this copy keeps its contents current.
+const manifestSrc = join(native, "PrivacyInfo.xcprivacy");
+if (existsSync(manifestSrc)) {
+  copyFileSync(manifestSrc, join(root, "ios", "App", "App", "PrivacyInfo.xcprivacy"));
+  console.log("[install-ios-assets] privacy manifest installed");
 }

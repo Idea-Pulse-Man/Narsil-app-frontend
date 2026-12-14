@@ -37,10 +37,15 @@ function saveCooldowns(map: CooldownMap): void {
   writeJSON(STORAGE_KEYS.quizCooldowns, map);
 }
 
-/** Test helper — wipe persisted + memory state. */
-export function resetCooldownsForTests(): void {
+/** Forget every trial cooldown — persisted and in memory (sign-out, deletion). */
+export function clearCooldowns(): void {
   memory = {};
   writeJSON(STORAGE_KEYS.quizCooldowns, {});
+}
+
+/** Test helper — wipe persisted + memory state. */
+export function resetCooldownsForTests(): void {
+  clearCooldowns();
 }
 
 export function waitMsForFailCount(failCount: number): number {

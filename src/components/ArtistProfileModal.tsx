@@ -11,6 +11,7 @@ import ArtistAvatar from "./ArtistAvatar";
 import { CloseIcon, PlusIcon, CheckIcon } from "./Icons";
 import { useAppState } from "./AppState";
 import { formatCount } from "@/lib/format";
+import { CC_BY_SA_URL, openExternal } from "@/lib/legal";
 import { useInfiniteScroll } from "./useInfiniteScroll";
 import { Skeleton } from "./Skeleton";
 
@@ -75,6 +76,8 @@ export default function ArtistProfileModal({
     ""
   ).trim();
   const famousFor = (story?.famousFor ?? "").trim();
+  // Bios come from Wikipedia (CC BY-SA), which requires credit and a link.
+  const wikipediaUrl = engagement?.wikipediaUrl || artist?.wikipediaUrl || null;
   const originLine = [
     factOrEmpty(story?.nationality) || factOrEmpty(artist?.nationality),
     factOrEmpty(story?.lifespan) || factOrEmpty(artist?.lifespan),
@@ -230,6 +233,26 @@ export default function ArtistProfileModal({
                 <p className="mt-2 text-[15px] leading-relaxed text-white/75">
                   {description}
                 </p>
+                {wikipediaUrl ? (
+                  <p className="mt-3 text-[11px] leading-snug text-white/45">
+                    From{" "}
+                    <button
+                      type="button"
+                      onClick={() => void openExternal(wikipediaUrl)}
+                      className="underline underline-offset-2"
+                    >
+                      Wikipedia
+                    </button>
+                    , available under{" "}
+                    <button
+                      type="button"
+                      onClick={() => void openExternal(CC_BY_SA_URL)}
+                      className="underline underline-offset-2"
+                    >
+                      CC BY-SA 4.0
+                    </button>
+                  </p>
+                ) : null}
               </div>
             ) : (
               <div className="mt-6 grid grid-cols-2 gap-x-4 gap-y-5 border-y border-white/10 py-6">

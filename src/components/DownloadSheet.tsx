@@ -4,6 +4,8 @@ import type { Artwork } from "@/data";
 import {
   describeTier,
   downloadArtwork,
+  hasMasterFile,
+  knownSize,
   ProRequiredError,
   type DownloadProgress,
   type DownloadTier,
@@ -12,6 +14,7 @@ import { WORLD } from "@/data/worldCopy";
 import { useAppState } from "./AppState";
 import { CloseIcon, DownloadIcon } from "./Icons";
 import type { ToastState } from "./Toast";
+import { sheetPanelScrollClass } from "./artwork-layout";
 
 interface DownloadSheetProps {
   /** `null` keeps the sheet closed. */
@@ -97,7 +100,7 @@ export default function DownloadSheet({
           onClick={busy ? undefined : onClose}
         >
           <motion.section
-            className="w-full max-w-md rounded-t-3xl bg-[#1b1b1f] px-5 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] pt-5 text-white"
+            className={`w-full max-w-md rounded-t-3xl bg-[#1b1b1f] px-5 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] pt-5 text-white ${sheetPanelScrollClass}`}
             initial={{ y: "100%" }}
             animate={{ y: 0 }}
             exit={{ y: "100%" }}
@@ -144,6 +147,9 @@ export default function DownloadSheet({
             )}
 
             <div className="space-y-2.5">
+              {/* No Master File when the original is no bigger than the free
+                  download — there would be nothing extra to pay for. */}
+              {hasMasterFile(artwork) && (
               <button
                 type="button"
                 disabled={busy !== null}
@@ -173,6 +179,7 @@ export default function DownloadSheet({
                   )}
                 </span>
               </button>
+              )}
 
               <button
                 type="button"
@@ -181,7 +188,9 @@ export default function DownloadSheet({
                 className="flex w-full items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3.5 text-left transition-colors enabled:hover:bg-white/[0.06] disabled:opacity-50"
               >
                 <span className="min-w-0">
-                  <span className="block text-sm font-medium">Standard</span>
+                  <span className="block text-sm font-medium">
+                    {hasMasterFile(artwork) || !knownSize(artwork) ? "Standard" : "Original"}
+                  </span>
                   <span className="mt-0.5 block text-[12px] text-white/45">
                     {describeTier(artwork, "standard")} · Free
                   </span>

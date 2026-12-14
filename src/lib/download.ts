@@ -290,20 +290,64 @@ export class ProRequiredError extends Error {
 }
 
 /**
+ * Long edge of the free Standard download. The backend never enlarges it: a
+ * master that already fits is served as it is.
+ */
+const STANDARD_EDGE = 2000;
+
+/**
+ * Above this many pixels, museum image servers may cap what they deliver
+ * (the Rijksmuseum's IIIF server serves a ~7,400 px file for a 15,000 px
+ * scan), so exact dimensions would overstate the file. ~20 MP and below are
+ * delivered whole.
+ */
+const MAX_EXACT_MASTER_PIXELS = 20_000_000;
+
+export function knownSize(artwork: Artwork): { w: number; h: number } | null {
+  const w = artwork.imageWidth;
+  const h = artwork.imageHeight;
+  return w && h ? { w, h } : null;
+}
+
+const px = (n: number) => n.toLocaleString();
+
+/** Artworks ingested from a museum (ids like `met-…`, `wc-…`), not uploads. */
+const MUSEUM_ID = /^(met|rijks|aic|cma|wc|flickr)-/;
+
+/**
+ * Whether a Master File would be bigger than the free download. False when:
+ * - the museum's original was never recorded for this work — the server only
+ *   has its ~600-900px staged copy, and would refuse the download (409);
+ * - the original is known to fit inside the Standard size — then both would
+ *   be the same picture, and selling one would be selling nothing.
+ */
+export function hasMasterFile(artwork: Artwork): boolean {
+  if (MUSEUM_ID.test(artwork.id) && !artwork.sourceImage) return false;
+  const size = knownSize(artwork);
+  return !size || Math.max(size.w, size.h) > STANDARD_EDGE;
+}
+
+/**
  * Human-readable size for the download sheet.
  *
- * The standard tier is a genuine 2000px downscale served by the museum's own
- * image server — not the same file relabelled — so the two options really do
- * differ. When the master's dimensions are known we show them, because
- * "3,842 × 5,120" is both more persuasive and more honest than "4K", which
- * would be false for the scans that top out around 2400px.
+ * The standard tier is a genuine 2000px downscale of the museum's original —
+ * not the same file relabelled — so the two options really do differ. When
+ * the master's dimensions are known (and delivered whole) we show them,
+ * because "3,842 × 5,120" is both more persuasive and more honest than "4K".
  */
 export function describeTier(artwork: Artwork, tier: DownloadTier): string {
-  if (tier === "standard") return "2000 px · JPEG";
-  if (artwork.imageWidth && artwork.imageHeight) {
-    return `${artwork.imageWidth.toLocaleString()} × ${artwork.imageHeight.toLocaleString()} px`;
+  const size = knownSize(artwork);
+  if (tier === "standard") {
+    if (size && !hasMasterFile(artwork)) {
+      return `${px(size.w)} × ${px(size.h)} px · full resolution`;
+    }
+    // Never enlarged: a smaller original downloads at its own size.
+    return "Up to 2000 px · JPEG";
   }
-  return "Full resolution";
+  if (size && size.w * size.h <= MAX_EXACT_MASTER_PIXELS) {
+    return `${px(size.w)} × ${px(size.h)} px`;
+  }
+  return "Full resolution · the museum's largest file";
 }
 
 function parseFilename(disposition: string | null, fallback: string): string {
@@ -470,7 +514,13 @@ export async function downloadArtwork(
     return;
   }
   if (!res.ok) {
-    showToast(`Extract failed (${res.status})`);
+    showToast(
+      res.status === 409
+        ? "The Master File isn't available for this work. The Standard download is."
+        : res.status >= 500
+          ? "The museum's image server didn't respond. Please try again."
+          : "Couldn't download this image. Please try again.",
+    );
     return;
   }
 

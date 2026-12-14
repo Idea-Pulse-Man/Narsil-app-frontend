@@ -135,6 +135,46 @@ export async function setAvatarRemote(file: File): Promise<string> {
   return avatarUrl;
 }
 
+/** Longest display name the app accepts (the database also trims, to 60). */
+export const MAX_DISPLAY_NAME = 40;
+
+/**
+ * Set the signed-in member's public display name (shown on comments and the
+ * Hall boards). Runs the same word filter the database applies, first, so a
+ * rejected name gets a message instead of silently becoming "Member".
+ * Returns the stored name; empty clears it (they then show as "Member").
+ */
+export async function setDisplayNameRemote(name: string): Promise<string | null> {
+  if (!supabase) throw new Error("Sign-in is not configured.");
+  const clean = name.replace(/\s+/g, " ").trim().slice(0, MAX_DISPLAY_NAME);
+
+  const { data: auth } = await supabase.auth.getUser();
+  const uid = auth.user?.id;
+  if (!uid || auth.user?.is_anonymous) throw new Error("Sign in to set a display name.");
+
+  if (clean) {
+    const { data: blocked, error: checkError } = await supabase.rpc(
+      "contains_blocked_language",
+      { input: clean },
+    );
+    if (!checkError && blocked === true) {
+      throw new Error("That name isn't allowed on Narsil. Please choose another.");
+    }
+  }
+
+  const { data, error } = await supabase
+    .from("profiles")
+    .update({ full_name: clean || null, updated_at: new Date().toISOString() })
+    .eq("id", uid)
+    .select("full_name")
+    .single();
+  if (error) {
+    console.warn("Supabase: display name update failed.", error.message);
+    throw new Error("Couldn't save your name. Check your connection and try again.");
+  }
+  return (data as { full_name: string | null } | null)?.full_name ?? null;
+}
+
 /** Persist ToS acceptance on the signed-in user's profile. */
 export async function acceptTermsRemote(version: string): Promise<void> {
   if (!supabase) return;
@@ -181,13 +221,41 @@ export async function syncOnboardingRemote(patch: {
  * Supabase is disabled or anonymous sign-in is not available — callers then
  * stay on localStorage.
  */
+type GuestSignIn = ReturnType<NonNullable<typeof supabase>["auth"]["signInAnonymously"]>;
+let pendingGuestSignIn: GuestSignIn | null = null;
+
+/**
+ * Resolves once any guest sign-in already in flight has finished. Real
+ * sign-ins (Apple, Google, email) await this first: a slow guest sign-in that
+ * landed AFTER them would otherwise replace the member's session with a new
+ * anonymous one.
+ */
+export async function waitForGuestSession(): Promise<void> {
+  if (!pendingGuestSignIn) return;
+  try {
+    await pendingGuestSignIn;
+  } catch {
+    /* the guest sign-in failing is fine — nothing to wait for */
+  }
+}
+
 export async function ensureSession(): Promise<string | null> {
   if (!supabase) return null;
   try {
-    const { data } = await supabase.auth.getSession();
+    const { data, error: sessionError } = await supabase.auth.getSession();
     if (data.session?.user) return data.session.user.id;
-
-    const { data: anon, error } = await supabase.auth.signInAnonymously();
+    // An error here means a stored session exists but couldn't be refreshed
+    // (offline, flaky network). Signing in anonymously now would overwrite
+    // that member's session for good; wait for the network instead.
+    if (sessionError) return null;
+    if (!pendingGuestSignIn) {
+      pendingGuestSignIn = supabase.auth
+        .signInAnonymously()
+        .finally(() => {
+          pendingGuestSignIn = null;
+        });
+    }
+    const { data: anon, error } = await pendingGuestSignIn;
     if (error) {
       console.warn(
         "Supabase: anonymous sign-in unavailable — using local storage.",

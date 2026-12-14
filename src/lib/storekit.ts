@@ -48,10 +48,14 @@ export interface NarsilStoreKitPlugin {
   getProducts(options: { productIds: string[] }): Promise<{
     products: StoreProduct[];
   }>;
-  /** Present Apple's purchase sheet. Resolves with no transaction if cancelled. */
+  /**
+   * Present Apple's purchase sheet. Resolves with no transaction if cancelled
+   * or pending (Ask to Buy). `pending` is missing on older native builds.
+   */
   purchase(options: { productId: string }): Promise<{
     transaction: StoreTransaction | null;
     cancelled: boolean;
+    pending?: boolean;
   }>;
   /**
    * Re-read entitlements already attached to this Apple Account. Required by
@@ -65,6 +69,12 @@ export interface NarsilStoreKitPlugin {
    * it — callers must treat UNIMPLEMENTED as "nothing found".
    */
   entitlements(): Promise<{ transactions: StoreTransaction[] }>;
+  /**
+   * Apple's own "Manage subscriptions" sheet, shown inside the app
+   * (StoreKit `AppStore.showManageSubscriptions`). Older native builds don't
+   * have it — callers fall back to the App Store's subscriptions page.
+   */
+  manageSubscriptions(): Promise<void>;
   /**
    * Renewals and purchases completed outside the purchase sheet (Ask to Buy
    * approvals, offer codes, the App Store's subscription page).
@@ -106,19 +116,24 @@ export async function getProducts(): Promise<StoreProduct[]> {
   );
 }
 
+export interface PurchaseResult {
+  /** The signed transaction for the backend to verify; null otherwise. */
+  transaction: StoreTransaction | null;
+  /** Waiting for approval (Ask to Buy / SCA); it arrives on `transactionUpdated`. */
+  pending: boolean;
+}
+
 /**
- * Buy a subscription. Returns the signed transaction for the backend to verify,
- * or null when the user cancelled — cancellation is a normal outcome, not an
- * error, and must not surface as one.
+ * Buy a subscription. Cancellation (no transaction, not pending) is a normal
+ * outcome, not an error, and must not surface as one.
  */
-export async function purchase(
-  productId: ProProductId,
-): Promise<StoreTransaction | null> {
+export async function purchase(productId: ProProductId): Promise<PurchaseResult> {
   if (!isAvailable()) {
     throw new Error("The Explorer's Guild is available in the iPhone app.");
   }
-  const { transaction, cancelled } = await StoreKit.purchase({ productId });
-  return cancelled ? null : transaction;
+  const { transaction, cancelled, pending } = await StoreKit.purchase({ productId });
+  if (pending) return { transaction: null, pending: true };
+  return { transaction: cancelled ? null : transaction, pending: false };
 }
 
 /** Every entitlement Apple still recognises for the device's Apple Account. */
@@ -141,6 +156,22 @@ export async function currentEntitlements(): Promise<StoreTransaction[]> {
   } catch (err) {
     if (isPluginMissing(err)) return [];
     throw err;
+  }
+}
+
+/**
+ * Show Apple's subscription management sheet inside the app. Resolves false
+ * where it can't be shown (web, Android, a native build without the method),
+ * so the caller can fall back to the App Store's page.
+ */
+export async function showManageSubscriptions(): Promise<boolean> {
+  if (!isAvailable()) return false;
+  try {
+    await StoreKit.manageSubscriptions();
+    return true;
+  } catch (err) {
+    if (!isPluginMissing(err)) console.warn("[StoreKit] manageSubscriptions failed:", err);
+    return false;
   }
 }
 

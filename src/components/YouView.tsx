@@ -22,7 +22,8 @@ import AddressManager from "./AddressManager";
 import ContactAdminSheet from "./ContactAdminSheet";
 import DeleteAccountSheet from "./DeleteAccountSheet";
 import { enablePush, pushPermission, type PushPermission } from "@/lib/push";
-import { openLegal } from "@/lib/legal";
+import { openExternal, openLegal } from "@/lib/legal";
+import { MAX_DISPLAY_NAME } from "@/lib/userData";
 import { isTelemetryEnabled, setTelemetryEnabled } from "@/lib/telemetry";
 import NewsSheet from "./NewsSheet";
 import OrdersSheet from "./OrdersSheet";
@@ -78,6 +79,7 @@ export default function YouView({
     isPro,
     requestPro,
     setAvatar,
+    setDisplayName,
   } = useAppState();
   const {
     enabled: musicOn,
@@ -100,7 +102,7 @@ export default function YouView({
 
   const handleNotifications = async () => {
     if (push === "denied") {
-      showToast("Turn them on in iPhone Settings → Narsil → Notifications");
+      showToast("Turn them on in Settings → Narsil → Notifications");
       return;
     }
     const on = await enablePush().catch(() => false);
@@ -112,6 +114,9 @@ export default function YouView({
   const { badges } = useQuizBadges(user?.id ?? null, quizRefresh);
   const { scores } = useQuizScores(user?.id ?? null, quizRefresh);
   const [avatarBusy, setAvatarBusy] = useState(false);
+  /** Display-name editor: null = closed, string = the draft being typed. */
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const [nameBusy, setNameBusy] = useState(false);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -125,7 +130,21 @@ export default function YouView({
     quizProgress.lastPlayedDate != null ||
     quizProgress.totalAnswered > 0;
 
+  // Resetting erases the streak, points and level for good, so the first tap
+  // only arms it; a second tap within a few seconds resets.
+  const [confirmReset, setConfirmReset] = useState(false);
+  useEffect(() => {
+    if (!confirmReset) return;
+    const timer = setTimeout(() => setConfirmReset(false), 4000);
+    return () => clearTimeout(timer);
+  }, [confirmReset]);
+
   const handleResetQuiz = async () => {
+    if (!confirmReset) {
+      setConfirmReset(true);
+      return;
+    }
+    setConfirmReset(false);
     await resetQuizData();
     setQuizProgress(EMPTY_PROGRESS); // reflect immediately, don't await the cloud
     onQuizReset(); // bump the shared token so the Discover card re-reads too
@@ -199,6 +218,23 @@ export default function YouView({
     }
   };
 
+  const saveName = async () => {
+    if (nameDraft === null || nameBusy) return;
+    setNameBusy(true);
+    try {
+      await setDisplayName(nameDraft);
+      setNameDraft(null);
+      showToast("Name updated");
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "Couldn't save your name",
+        "error",
+      );
+    } finally {
+      setNameBusy(false);
+    }
+  };
+
   const handleSignOut = async () => {
     await signOut();
     showToast("Signed out");
@@ -248,13 +284,65 @@ export default function YouView({
             onChooseBadge={onOpenQuizBadges}
             refreshKey={quizRefresh}
           />
-          <div className="mt-4 min-w-0 max-w-full px-2">
-            <h1 className="truncate font-serif text-2xl leading-none text-white">
-              {displayName}
-            </h1>
-            <p className="mt-1.5 truncate text-sm text-white/55">
-              {isGuest ? "Browsing as a guest" : email}
-            </p>
+          <div className="mt-4 w-full min-w-0 max-w-full px-2">
+            {nameDraft === null ? (
+              <>
+                <h1 className="truncate font-serif text-2xl leading-none text-white">
+                  {displayName}
+                </h1>
+                <p className="mt-1.5 truncate text-sm text-white/55">
+                  {isGuest ? "Browsing as a guest" : email}
+                </p>
+                {!isGuest && (
+                  <button
+                    type="button"
+                    onClick={() => setNameDraft(profile?.full_name ?? "")}
+                    className="mt-2 rounded-full px-3 py-1.5 text-xs font-medium text-accent"
+                  >
+                    {profile?.full_name ? "Edit display name" : "Set a display name"}
+                  </button>
+                )}
+              </>
+            ) : (
+              <form
+                className="mx-auto max-w-xs"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void saveName();
+                }}
+              >
+                <label htmlFor="display-name" className="block text-xs text-white/55">
+                  Display name · shown on comments and Hall leaderboards
+                </label>
+                <input
+                  id="display-name"
+                  value={nameDraft}
+                  onChange={(e) => setNameDraft(e.target.value)}
+                  maxLength={MAX_DISPLAY_NAME}
+                  autoComplete="nickname"
+                  autoFocus
+                  placeholder="Member"
+                  className="mt-2 w-full rounded-xl border border-white/15 bg-white/[0.06] px-3 py-2.5 text-center text-base text-white outline-none focus:border-accent"
+                />
+                <div className="mt-2 flex justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setNameDraft(null)}
+                    disabled={nameBusy}
+                    className="rounded-full border border-white/15 px-4 py-2 text-xs font-medium text-white/70 disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={nameBusy}
+                    className="rounded-full bg-accent px-4 py-2 text-xs font-semibold text-ink disabled:opacity-50"
+                  >
+                    {nameBusy ? "Saving…" : "Save"}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
 
@@ -484,8 +572,14 @@ export default function YouView({
           {hasQuizData && (
             <Row
               label="Reset assessment streak"
-              hint={quizStreak > 0 ? `${quizStreak} days` : undefined}
-              onClick={handleResetQuiz}
+              hint={
+                confirmReset
+                  ? "Tap again to reset"
+                  : quizStreak > 0
+                    ? `${quizStreak} days`
+                    : undefined
+              }
+              onClick={() => void handleResetQuiz()}
               destructive
             />
           )}
@@ -506,14 +600,14 @@ export default function YouView({
           {musicCredits.map((c, i) => (
             <Fragment key={c.url}>
               {i > 0 && " and "}
-              <a
-                href={c.url}
-                target="_blank"
-                rel="noopener noreferrer"
+              {/* In-app browser; a target="_blank" link would leave for Safari. */}
+              <button
+                type="button"
+                onClick={() => void openExternal(c.url)}
                 className="underline-offset-2 hover:underline"
               >
                 {c.label}
-              </a>
+              </button>
             </Fragment>
           ))}
           , released into the public domain (CC0).

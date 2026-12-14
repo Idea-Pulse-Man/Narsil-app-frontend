@@ -30,6 +30,7 @@ import {
   onTransactionUpdated,
   purchase as storeKitPurchase,
   restore as storeKitRestore,
+  showManageSubscriptions,
   type ProProductId,
   type StoreTransaction,
 } from "@/lib/storekit";
@@ -51,6 +52,19 @@ export type PaywallReason =
 /** Apple's subscription management page — the only place a user can cancel. */
 export const APPLE_SUBSCRIPTIONS_URL =
   "https://apps.apple.com/account/subscriptions";
+
+/**
+ * Manage or cancel The Explorer's Guild. Apple's own sheet inside the app
+ * where possible: it works on iPhone and iPad and also lists sandbox
+ * subscriptions (TestFlight, App Review), which the App Store's web page
+ * doesn't. Otherwise the App Store's subscriptions page, opened outside the
+ * app — Capacitor hands `window.open` to the system, which opens
+ * apps.apple.com links in the App Store app.
+ */
+export async function manageSubscription(): Promise<void> {
+  if (await showManageSubscriptions()) return;
+  window.open(APPLE_SUBSCRIPTIONS_URL, "_blank", "noopener");
+}
 
 /** "Annual" / "Monthly" from an App Store product id. */
 export function planLabel(productId: string | null): string {
@@ -134,29 +148,53 @@ export async function authedJson<T>(
 }
 
 /**
- * The signed-in user's Pro state. Returns NO_SUBSCRIPTION rather than throwing
- * when signed out or offline — the paywall and the Pro badge are decorations,
- * and neither should be able to break a screen.
+ * The signed-in user's Pro state, or `null` when it couldn't be read (offline,
+ * server error). Never throws — the paywall and the Pro badge are decorations,
+ * and neither should be able to break a screen. Callers keep what they had on
+ * `null` rather than dropping a paying member to the free tier over a blip.
  */
-export async function fetchSubscription(): Promise<SubscriptionState> {
+export async function fetchSubscription(): Promise<SubscriptionState | null> {
   try {
     return await authedJson<SubscriptionState>("/api/me/subscription");
   } catch {
-    return NO_SUBSCRIPTION;
+    return null;
   }
 }
 
-/** Hand a signed StoreKit transaction to the backend and get the entitlement back. */
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Hand a signed StoreKit transaction to the backend and get the entitlement
+ * back. Retried twice with a short back-off: by the time this runs Apple has
+ * already charged, so a single dropped request must not read as a failure.
+ */
 async function verify(transaction: StoreTransaction): Promise<SubscriptionState> {
-  return authedJson<SubscriptionState>("/api/apple/verify", {
-    method: "POST",
-    body: { signedTransaction: transaction.jws },
-  });
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (attempt > 0) await wait(1500 * attempt);
+    try {
+      return await authedJson<SubscriptionState>("/api/apple/verify", {
+        method: "POST",
+        body: { signedTransaction: transaction.jws },
+      });
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError;
 }
 
 export type PurchaseOutcome =
   | { result: "subscribed"; subscription: SubscriptionState }
-  | { result: "cancelled" };
+  | { result: "cancelled" }
+  /** Ask to Buy / Strong Customer Authentication: approval comes later. */
+  | { result: "pending" }
+  /**
+   * Apple took the payment but our server couldn't confirm it yet. The
+   * purchase is safe (it stays in the device's App Store entitlements) and
+   * `syncEntitlements()` binds it on the next resume or relaunch.
+   */
+  | { result: "unconfirmed" };
 
 /**
  * Buy The Explorer's Guild.
@@ -173,24 +211,42 @@ export async function subscribe(
   if (!(await ensureAccessToken())) {
     throw new Error("Couldn't reach Narsil. Check your connection and try again.");
   }
-  const transaction = await storeKitPurchase(productId);
-  if (!transaction) return { result: "cancelled" };
-  return { result: "subscribed", subscription: await verify(transaction) };
+  const outcome = await storeKitPurchase(productId);
+  if (outcome.pending) return { result: "pending" };
+  if (!outcome.transaction) return { result: "cancelled" };
+  try {
+    return { result: "subscribed", subscription: await verify(outcome.transaction) };
+  } catch {
+    return { result: "unconfirmed" };
+  }
 }
 
-/** Verify every transaction and report the live entitlement, if any. */
+/**
+ * Verify every transaction and report the live entitlement, if any. Throws
+ * only when there were transactions and NONE could be checked (offline,
+ * server down): "no subscription found" would be a false answer then.
+ */
 async function verifyAll(
   transactions: StoreTransaction[],
 ): Promise<SubscriptionState> {
   let latest: SubscriptionState = NO_SUBSCRIPTION;
+  let verified = 0;
+  let lastError: unknown;
   for (const transaction of transactions) {
     try {
       const state = await verify(transaction);
+      verified += 1;
       if (state.active) latest = state;
-    } catch {
+    } catch (err) {
       // One stale transaction shouldn't abort the rest — keep going and
       // report whatever is genuinely still live.
+      lastError = err;
     }
+  }
+  if (verified === 0 && transactions.length > 0) {
+    throw lastError instanceof Error
+      ? lastError
+      : new Error("Couldn't confirm your purchase with the App Store. Please try again.");
   }
   return latest;
 }
@@ -244,7 +300,9 @@ export function watchTransactionUpdates(
   void onTransactionUpdated((transaction) => {
     void verify(transaction)
       .then((state) => {
-        if (!stopped && state.active) onState(state);
+        // Inactive states count too: a refund or revocation while the app
+        // is open must take the perks away now, not at the next launch.
+        if (!stopped) onState(state);
       })
       .catch(() => {
         // Not verifiable right now — the next launch's sync picks it up.

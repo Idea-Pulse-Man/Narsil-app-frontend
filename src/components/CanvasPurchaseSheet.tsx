@@ -89,12 +89,14 @@ export default function CanvasPurchaseSheet({
   const dragControls = useDragControls();
   useCanvasPrices(); // re-render with the server's prices once they load
   const { getArtist } = useCatalog();
-  const { isGuest, requestSignIn } = useAppState();
+  const { isGuest } = useAppState();
   const [size, setSize] = useState<CanvasSize>("Medium");
   const [product, setProduct] = useState<PrintProduct>("canvas");
   const [step, setStep] = useState<Step>("details");
   const [intent, setIntent] = useState<CheckoutIntent | null>(null);
   const [placing, setPlacing] = useState(false);
+  /** Synchronous guard: a double tap must not create two orders. */
+  const placingRef = useRef(false);
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
@@ -161,6 +163,8 @@ export default function CanvasPurchaseSheet({
       showToast("Payments aren't available yet", "error");
       return;
     }
+    if (placingRef.current) return;
+    placingRef.current = true;
     setPlacing(true);
     try {
       let addressId = showForm ? null : selectedAddressId;
@@ -211,10 +215,13 @@ export default function CanvasPurchaseSheet({
       track("checkout_payment", { size, product });
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : "Could not start checkout",
+        err instanceof Error && err.message
+          ? err.message
+          : "Couldn't start checkout. Please try again.",
         "error",
       );
     } finally {
+      placingRef.current = false;
       setPlacing(false);
     }
   };
@@ -391,6 +398,10 @@ export default function CanvasPurchaseSheet({
                 <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-white/45">
                   Deliver to
                 </p>
+                {/* Guideline 4.9: say it before they type an address. */}
+                <p className="mt-1 text-[12px] text-white/45">
+                  Prints ship to US addresses only.
+                </p>
 
                 {addresses.length > 0 && !showForm && (
                   <div className="mt-3 space-y-2">
@@ -545,16 +556,13 @@ export default function CanvasPurchaseSheet({
                   : `${WORLD.acquire} · $${priceForSize(priceFrom, size, product, artwork.origin)}`}
               </button>
               {isGuest && (
+                // Signing in with Apple or Google starts a new account, so a
+                // guest's orders stay with this device's guest session; the
+                // copy must not promise otherwise.
                 <p className="mt-3 text-center text-[12px] leading-relaxed text-white/50">
-                  No account needed.{" "}
-                  <button
-                    type="button"
-                    onClick={requestSignIn}
-                    className="font-medium text-accent underline-offset-2 hover:underline"
-                  >
-                    Sign in
-                  </button>{" "}
-                  (optional) to see your orders on all your devices.
+                  No account needed. Guest orders are listed under{" "}
+                  {WORLD.member} → Print orders on this device, and Stripe
+                  emails your receipt if you add an email.
                 </p>
               )}
             </div>
@@ -590,13 +598,6 @@ export default function CanvasPurchaseSheet({
                       ${intent.price}
                     </span>
                   </div>
-                  {intent.discountPct > 0 && (
-                    <p className="mt-2 border-t border-white/10 pt-2 text-xs font-medium text-amber-300">
-                      {WORLD.explorersGuild} · {WORLD.patronsAdvantage} (
-                      {intent.discountPct}% off) — you saved $
-                      {(intent.listPrice - intent.price).toFixed(2)}
-                    </p>
-                  )}
                 </div>
                 <div className="mt-4">
                   {IS_NATIVE ? (

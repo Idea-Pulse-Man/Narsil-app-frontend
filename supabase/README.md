@@ -53,6 +53,9 @@ Run these in this order. It's the order production was built in, adjusted for ea
 | 39 | `integrity-guards.sql` | Locks member artwork edits, hides unapproved uploads, caps quiz scores (needs 8, 14, 15, 11, 27) |
 | 40 | `feed-batch.sql` | `feed_batch()`: For You pages with the user's unseen works first (needs 2, 4) |
 | 41 | `moderation.sql` | App Review 1.2: comment word filter, Report and Block, guests can't post, Admin → Reports (needs 3, 8, 18). Re-running 8 later drops the guest rule — re-run 41 after it |
+| 42 | `leaderboard-names.sql` | App Review 5.1.2: Hall boards show "Member", never an email prefix, for members without a name (needs 11, 27, 37). Run this instead of re-running 11 |
+| 43 | `hide-wellcome-nonpd.sql` | App Review 5.2.1: hides the 189 Wellcome works whose image is in copyright, CC BY or CC BY-NC (found 2026-12-13). The ingest now takes public-domain images only |
+| 44 | `ugc-hardening.sql` | App Review 1.2: comment author name/avatar come from the profile (no spoofing), display names pass the word filter, suspended members' comments and board rows are hidden, blocked members leave your boards (needs 11, 27, 37, 41, 42) |
 
 When you add a file, give it a `REQUIRES:` header and add a row at the bottom of this table.
 
