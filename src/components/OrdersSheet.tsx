@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useCatalog } from "@/data/catalog";
 import { WORLD } from "@/data/worldCopy";
+import { openExternal } from "@/lib/legal";
 import { fetchCanvasOrders, type CanvasOrder } from "@/lib/orders";
 import BlurImage from "./BlurImage";
 import { CloseIcon } from "./Icons";
@@ -174,17 +175,20 @@ export default function OrdersSheet({ open, onClose }: OrdersSheetProps) {
                         </div>
 
                         {order.status === "shipped" && order.tracking_url && (
-                          <a
-                            href={order.tracking_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                          // In-app browser on iOS (a target="_blank" link
+                          // would throw the user out to Safari).
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (order.tracking_url) void openExternal(order.tracking_url);
+                            }}
                             className="mt-3 flex w-full items-center justify-center rounded-full border border-emerald-400/30 bg-emerald-400/10 py-2 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-400/20"
                           >
                             Track package
                             {order.tracking_number
                               ? ` · ${order.tracking_number}`
                               : ""}
-                          </a>
+                          </button>
                         )}
                       </div>
                     );

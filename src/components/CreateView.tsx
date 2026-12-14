@@ -318,7 +318,7 @@ export default function CreateView({ showToast, onPublished }: CreateViewProps) 
                   Sell prints on Narsil
                 </span>
                 <span className="mt-0.5 block text-xs text-white/45">
-                  Opt in to offer canvas prints. You receive 30% of each sale.
+                  Opt in to offer canvas prints. We'll contact you to agree your share before any sale is made.
                 </span>
               </span>
             </label>

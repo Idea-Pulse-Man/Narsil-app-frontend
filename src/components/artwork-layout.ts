@@ -17,3 +17,12 @@ export const screenScrollClass =
 
 export const screenContentClass =
   "px-5 pt-[calc(env(safe-area-inset-top)+4rem)] pb-[calc(env(safe-area-inset-bottom)+6.5rem)]";
+
+/**
+ * For a bottom sheet's panel: never taller than the space under the status
+ * bar, and scrollable inside. Without it a tall sheet (the paywall with
+ * larger iPhone text, a short iPad window, the keyboard open) pushes its own
+ * title and close button off the top of the screen, out of reach.
+ */
+export const sheetPanelScrollClass =
+  "max-h-[calc(100%-env(safe-area-inset-top)-0.75rem)] overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden";

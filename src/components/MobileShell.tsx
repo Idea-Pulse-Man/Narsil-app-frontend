@@ -76,11 +76,12 @@ export default function MobileShell() {
     acceptTerms,
     isAdmin,
     isGuest,
-    profile,
+    roleResolved,
     proPrompt,
     requestPro,
     dismissPro,
     setSubscription,
+    isPro,
     downloadRequest,
     dismissDownload,
     user,
@@ -111,6 +112,11 @@ export default function MobileShell() {
   const [topicQuiz, setTopicQuiz] = useState<TopicQuizLaunch | null>(null);
   /** Bumped when the quiz closes so entry cards re-read their streak. */
   const [quizRefresh, setQuizRefresh] = useState(0);
+  // A different account (sign-in, sign-out, deletion) means different quiz
+  // progress: re-read every streak card and badge.
+  useEffect(() => {
+    setQuizRefresh((t) => t + 1);
+  }, [user?.id]);
   const [clean, setClean] = useState(false);
   /** First-launch Royal Gold splash — stays up until it has shown 100%. */
   const [bootSplash, setBootSplash] = useState(true);
@@ -165,11 +171,20 @@ export default function MobileShell() {
   /**
    * Signed-in members load `profiles.role` async. Until it arrives, avoid
    * flashing the museum UI for an account that may turn out to be admin.
+   * `roleResolved` also turns true when the lookup fails or times out, so an
+   * offline launch opens the app instead of holding the splash forever.
    */
-  const rolePending = ready && !isGuest && profile === null;
+  const rolePending = ready && !isGuest && !roleResolved;
+  /**
+   * Only the cold-boot splash waits for the role. A sign-in later in the
+   * session (from comments, checkout, the quiz) must not unmount the museum
+   * and every open sheet while the role loads; an account that turns out to
+   * be admin switches to the dashboard when the role arrives.
+   */
+  const holdForRole = rolePending && bootSplash;
   /** Admin accounts never see Narsil / Discover / Profile — only the dashboard. */
   const adminMode = ready && isAdmin && termsAccepted;
-  const memberApp = ready && !isAdmin && !rolePending;
+  const memberApp = ready && !isAdmin && !holdForRole;
   /** Boot is finished once the shell knows the role and members have art to show. */
   const bootDone = ready && !rolePending && (isAdmin || !catalogLoading);
 
@@ -514,10 +529,16 @@ export default function MobileShell() {
         isNative ? "bg-ink" : "bg-[#0c0a09] sm:bg-[#1a1512] sm:py-6"
       }`}
     >
+      {/* Native: full screen on iPhone. On iPad the app runs in a freely
+          resizable window (iPadOS 27 resizes iPhone-only apps like any
+          other), so a wide window shows a centred portrait column instead of
+          stretching a phone layout sideways. Portrait windows still use their
+          full width; every overlay positions against this box, so sheets and
+          viewers stay inside the column too. */}
       <div
         className={`relative h-[100dvh] w-full overflow-hidden bg-ink ${
           isNative
-            ? ""
+            ? "max-w-[max(390px,75dvh)] min-[600px]:border-x min-[600px]:border-white/[0.06]"
             : "sm:h-[844px] sm:w-[390px] sm:rounded-[44px] sm:border-[10px] sm:border-umber sm:shadow-2xl"
         }`}
       >
@@ -544,7 +565,7 @@ export default function MobileShell() {
               up the Royal Gold bar from the static splash in index.html.
               On first launch it overlays the screens below until the feed is
               ready, fills to 100%, then fades away. */}
-          {(bootSplash || !ready || rolePending) && (
+          {(bootSplash || !ready) && (
             <RoyalGoldLoader
               done={bootDone}
               onFinished={() => setBootSplash(false)}
@@ -897,7 +918,7 @@ export default function MobileShell() {
               onSkip={endTutorial}
               onStart={endTutorial}
               onAdvance={advanceTutorialCard}
-              onUnlockPro={handleUnlockPro}
+              onUnlockPro={isPro ? undefined : handleUnlockPro}
             />
           </Suspense>
         )}

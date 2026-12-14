@@ -61,7 +61,6 @@ export const WORLD = {
 
   /** Pro subscription display name */
   explorersGuild: "The Explorer's Guild",
-  patronsAdvantage: "The Patron's Advantage",
   unchartedArchives: "Uncharted Archives",
   masterFile: "Master File",
   extractFromArchive: "Extract from Archive",
@@ -84,7 +83,7 @@ export const GUILD_PERKS = [
   `${WORLD.unchartedArchives}: endless practice quiz (free: 5 questions)`,
   "Every age and empire trial, not just Ancient Egypt",
   `${WORLD.masterFile} downloads: the museum's largest original image`,
-  "Submit your own artwork to the Gallery (with a free account)",
+  "Publish your own artwork on Narsil (with a free account)",
 ] as const;
 
 export interface AppraisalRank {
@@ -132,7 +131,7 @@ export const APPRAISAL_RANKS: Record<number, AppraisalRank> = {
   7: {
     title: "Ascended to the Throne",
     message:
-      "Flawless perfection. The crown is yours. You rule the Explorer's Guild with absolute authority.",
+      "Flawless perfection. The crown is yours. You rule the Hall with absolute authority.",
   },
 };
 

@@ -47,7 +47,11 @@ function museumSourceFromArtworkId(artworkId: string): string | null {
 function isAllowlistedMuseumArtwork(artwork: Artwork): boolean {
   if (artwork.origin !== "public-domain") return false;
   const source = museumSourceFromArtworkId(artwork.id);
-  return source !== null && SELLABLE_MUSEUM_SOURCES.has(source);
+  if (source === null || !SELLABLE_MUSEUM_SOURCES.has(source)) return false;
+  // Printing needs the museum's original. Works ingested before it was
+  // recorded only have a ~600-900px copy: about 25 DPI on a 24×36" canvas.
+  // They become sellable again once `backfill:sources` fills the column.
+  return Boolean(artwork.sourceImage);
 }
 
 /** Browse categories that are 3D / decorative objects, not flat wall art. */

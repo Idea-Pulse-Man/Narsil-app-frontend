@@ -32,6 +32,11 @@ export interface Artist {
    */
   profileReady?: boolean;
   /**
+   * The English Wikipedia article the bio was taken from. Wikipedia text is
+   * licensed CC BY-SA, so wherever the bio is shown it is credited and linked.
+   */
+  wikipediaUrl?: string;
+  /**
    * Seeded at ingest because museum APIs have no social graph. The profile
    * does not show these — it uses live follows plus likes and saves on works.
    */

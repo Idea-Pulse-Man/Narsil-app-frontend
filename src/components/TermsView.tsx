@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { TERMS_BODY, TERMS_VERSION } from "@/lib/terms";
+import { openLegal } from "@/lib/legal";
 import { CloseIcon } from "./Icons";
 
 interface TermsViewProps {
@@ -119,6 +120,19 @@ export default function TermsView({
       </div>
 
       <div className="shrink-0 border-t border-white/10 px-5 pb-[calc(env(safe-area-inset-bottom)+1rem)] pt-4">
+        {/* Guideline 5.1.1(ii): say what is collected before it matters, and
+            how to stop it. Anonymous usage data is on by default. */}
+        <p className="mb-3 text-[12px] leading-relaxed text-white/50">
+          Narsil shares anonymous usage data (screens viewed, errors) to improve
+          the app. Turn it off any time in Profile → Share anonymous usage data.{" "}
+          <button
+            type="button"
+            onClick={() => void openLegal("privacy")}
+            className="underline underline-offset-2"
+          >
+            Privacy Policy
+          </button>
+        </p>
         <label
           className={`flex items-start gap-3 ${canCheck ? "cursor-pointer" : "cursor-not-allowed opacity-60"}`}
         >

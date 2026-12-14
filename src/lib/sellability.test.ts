@@ -17,6 +17,7 @@ function art(overrides: Partial<Artwork>): Artwork {
     medium: "Oil on canvas",
     source: "The Met",
     image: "https://example.com/a.jpg",
+    sourceImage: "https://images.metmuseum.org/CRDImages/ep/web-large/a.jpg",
     accent: "#000",
     description: "",
     tags: [],
@@ -165,6 +166,8 @@ describe("isCanvasPrintSuitable", () => {
 describe("isCanvasSellable", () => {
   it("still requires legal allowlist and rejects pots", () => {
     expect(isCanvasSellable(art({ id: "met-99" }))).toBe(true);
+    // No museum original recorded → only the small staged copy → no print.
+    expect(isCanvasSellable(art({ id: "met-98", sourceImage: undefined }))).toBe(false);
     expect(
       isCanvasSellable(
         art({

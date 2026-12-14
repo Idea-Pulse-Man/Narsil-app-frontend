@@ -313,11 +313,8 @@ begin
       rank() over (
         order by d.points desc, d.finished_at asc, d.user_id asc
       ) as rank,
-      coalesce(
-        nullif(trim(p.full_name), ''),
-        split_part(coalesce(p.email, ''), '@', 1),
-        'Member'
-      ) as display_name,
+      -- Public name: never the email address or its prefix (guideline 5.1.2).
+      coalesce(nullif(trim(p.full_name), ''), 'Member') as display_name,
       p.avatar_url
     from public.quiz_daily_scores d
     left join public.profiles p on p.id = d.user_id

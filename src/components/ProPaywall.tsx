@@ -17,6 +17,7 @@ import {
 import { GUILD_PERKS, WORLD } from "@/data/worldCopy";
 import { APPLE_STANDARD_EULA_URL, openExternal, openLegal } from "@/lib/legal";
 import { useAppState } from "./AppState";
+import { sheetPanelScrollClass } from "./artwork-layout";
 import { CloseIcon, CheckIcon } from "./Icons";
 import type { ToastState } from "./Toast";
 import { track } from "@/lib/telemetry";
@@ -32,7 +33,7 @@ const REASON_COPY: Record<PaywallReason, { title: string; lead: string }> = {
   },
   "hi-res-download": {
     title: `Extract the ${WORLD.masterFile}`,
-    lead: "Get the museum's largest original image instead of the 2000px version.",
+    lead: "Get the museum's largest original image, not the Standard download (up to 2000 px).",
   },
   settings: {
     title: WORLD.explorersGuild,
@@ -47,6 +48,37 @@ const REASON_COPY: Record<PaywallReason, { title: string; lead: string }> = {
 /** "year" → "year", for "then $159.99/year". */
 function perPeriod(period: string): string {
   return period ? `/${period}` : "";
+}
+
+/** 7 → "7-day", 30 → "1-month", 365 → "1-year" — how the trial is named. */
+function trialLength(days: number): string {
+  if (days >= 365 && days % 365 === 0) return `${days / 365}-year`;
+  if (days >= 28 && days % 30 === 0) return `${days / 30}-month`;
+  if (days > 7 && days % 7 === 0) return `${days / 7}-week`;
+  return `${days}-day`;
+}
+
+/**
+ * The App Store sometimes answers slowly or not at all (notably in the
+ * sandbox App Review uses). A plan list that never arrives must turn into a
+ * "try again" state, never an endless "Loading plans…".
+ */
+const PRODUCTS_TIMEOUT_MS = 15_000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("timeout")), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
 }
 
 interface ProPaywallProps {
@@ -78,12 +110,14 @@ export default function ProPaywall({
   onSubscribed,
   showToast,
 }: ProPaywallProps) {
-  const { isGuest } = useAppState();
+  const { isGuest, resyncSubscription } = useAppState();
   const [products, setProducts] = useState<StoreProduct[]>([]);
   const [selected, setSelected] = useState<ProProductId>(PRO_ANNUAL);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [pluginMissing, setPluginMissing] = useState(false);
+  /** Bumped by "Try again" to refetch the plans. */
+  const [attempt, setAttempt] = useState(0);
 
   const available = canSubscribe();
 
@@ -93,7 +127,8 @@ export default function ProPaywall({
     let cancelled = false;
 
     setLoading(true);
-    getProducts()
+    setPluginMissing(false);
+    withTimeout(getProducts(), PRODUCTS_TIMEOUT_MS)
       .then((list) => {
         if (cancelled) return;
         setProducts(list);
@@ -120,13 +155,33 @@ export default function ProPaywall({
     };
     // `selected` intentionally omitted — refetching on selection would reset it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reason]);
+  }, [reason, attempt]);
 
   const handleSubscribe = async () => {
     setBusy(true);
     try {
       const outcome = await subscribe(selected);
       if (outcome.result === "cancelled") return; // silent — a normal choice
+      if (outcome.result === "pending") {
+        // Ask to Buy: the approval arrives on its own and unlocks the Guild.
+        showToast(
+          `Waiting for approval. ${WORLD.explorersGuild} unlocks as soon as the purchase is approved.`,
+        );
+        onClose();
+        return;
+      }
+      if (outcome.result === "unconfirmed") {
+        // Apple has taken the payment; only our confirmation is missing. The
+        // purchase stays in the device's App Store entitlements, so keep
+        // retrying in the background rather than asking them to pay again.
+        track("pro_unconfirmed", { product: selected });
+        showToast(
+          `Payment received. ${WORLD.explorersGuild} unlocks as soon as the App Store confirms it, usually within a minute.`,
+        );
+        resyncSubscription();
+        onClose();
+        return;
+      }
       track("pro_subscribed", { product: selected });
       onSubscribed(outcome.subscription);
       showToast(
@@ -180,7 +235,7 @@ export default function ProPaywall({
           onClick={onClose}
         >
           <motion.section
-            className="w-full max-w-md rounded-t-3xl bg-[#1b1b1f] px-6 pb-8 pt-5 text-white"
+            className={`w-full max-w-md rounded-t-3xl bg-[#1b1b1f] px-6 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] pt-5 text-white ${sheetPanelScrollClass}`}
             initial={{ y: "100%" }}
             animate={{ y: 0 }}
             exit={{ y: "100%" }}
@@ -228,14 +283,25 @@ export default function ProPaywall({
                 Loading plans…
               </p>
             ) : products.length === 0 ? (
-              <p className="rounded-2xl bg-white/5 p-4 text-center text-sm text-white/60">
-                {pluginMissing
-                  ? // A build without NarsilStoreKit.swift compiled in — see
-                    // native/ios/README.md. Only reachable in broken builds,
-                    // never in a correctly assembled release.
-                    "Subscriptions aren't available in this build of the app."
-                  : "Plans are unavailable right now. Please try again shortly."}
-              </p>
+              <div className="rounded-2xl bg-white/5 p-4 text-center text-sm text-white/60">
+                <p>
+                  {pluginMissing
+                    ? // A build without NarsilStoreKit.swift compiled in — see
+                      // native/ios/README.md. Only reachable in broken builds,
+                      // never in a correctly assembled release.
+                      "Subscriptions aren't available in this build of the app."
+                    : "Couldn't load the plans from the App Store. Check your connection and try again."}
+                </p>
+                {!pluginMissing && (
+                  <button
+                    type="button"
+                    onClick={() => setAttempt((n) => n + 1)}
+                    className="mt-3 rounded-full border border-white/20 px-5 py-2 text-sm font-semibold text-white"
+                  >
+                    Try again
+                  </button>
+                )}
+              </div>
             ) : (
               <>
                 <div className="mb-4 space-y-2">
@@ -261,7 +327,7 @@ export default function ProPaywall({
                           <span className="block text-xs text-white/50">
                             Billed every {product.period}
                             {product.trialDays > 0 &&
-                              ` · ${product.trialDays}-day free trial`}
+                              ` · ${trialLength(product.trialDays)} free trial`}
                           </span>
                         </span>
                         <span className="text-base font-semibold">
@@ -275,9 +341,14 @@ export default function ProPaywall({
                 {/* With a free trial, the price billed afterwards must be the
                     most prominent pricing element — never just "free". */}
                 {chosen && trialDays > 0 && (
-                  <p className="mb-3 text-center text-sm font-semibold text-white">
-                    {trialDays} days free, then {chosen.displayPrice}
-                    {perPeriod(chosen.period)}
+                  <p className="mb-3 text-center text-white">
+                    <span className="block text-lg font-semibold">
+                      {chosen.displayPrice}
+                      {perPeriod(chosen.period)}
+                    </span>
+                    <span className="block text-xs text-white/60">
+                      after a {trialLength(trialDays)} free trial
+                    </span>
                   </p>
                 )}
 
@@ -290,7 +361,7 @@ export default function ProPaywall({
                   {busy
                     ? "Working…"
                     : trialDays > 0
-                      ? "Start free trial"
+                      ? `Start ${trialLength(trialDays)} free trial`
                       : chosen
                         ? `Subscribe for ${chosen.displayPrice}${perPeriod(chosen.period)}`
                         : "Subscribe"}
@@ -311,15 +382,20 @@ export default function ProPaywall({
                   {chosen
                     ? `${chosen.displayName} renews automatically at ${chosen.displayPrice} per ${chosen.period} until cancelled. `
                     : "Your subscription renews automatically until cancelled. "}
-                  Payment is charged to your Apple Account at confirmation of
-                  purchase.
-                  {trialDays > 0 &&
-                    ` Any unused portion of a free trial is forfeited when you purchase a subscription.`}{" "}
+                  {trialDays > 0
+                    ? `Payment is charged to your Apple Account when the ${trialLength(trialDays)} free trial ends, unless you cancel at least 24 hours before it ends. Any unused portion of a free trial is forfeited when you purchase a subscription.`
+                    : "Payment is charged to your Apple Account at confirmation of purchase."}{" "}
                   Cancel any time in Settings → [your name] → Subscriptions, at
                   least 24 hours before the current period ends.
                 </p>
+              </>
+            )}
 
-                <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-white/50">
+            {/* Restore and both legal links are on every state of the sheet,
+                including "plans couldn't load", not only beside a price. */}
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-white/50">
+              {available && (
+                <>
                   <button
                     type="button"
                     onClick={handleRestore}
@@ -329,24 +405,24 @@ export default function ProPaywall({
                     Restore Purchases
                   </button>
                   <span aria-hidden>·</span>
-                  <button
-                    type="button"
-                    onClick={() => void openExternal(APPLE_STANDARD_EULA_URL)}
-                    className="underline underline-offset-2"
-                  >
-                    Terms of Use (EULA)
-                  </button>
-                  <span aria-hidden>·</span>
-                  <button
-                    type="button"
-                    onClick={() => void openLegal("privacy")}
-                    className="underline underline-offset-2"
-                  >
-                    Privacy Policy
-                  </button>
-                </div>
-              </>
-            )}
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => void openExternal(APPLE_STANDARD_EULA_URL)}
+                className="underline underline-offset-2"
+              >
+                Terms of Use (EULA)
+              </button>
+              <span aria-hidden>·</span>
+              <button
+                type="button"
+                onClick={() => void openLegal("privacy")}
+                className="underline underline-offset-2"
+              >
+                Privacy Policy
+              </button>
+            </div>
           </motion.section>
         </motion.div>
       )}

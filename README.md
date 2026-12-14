@@ -78,8 +78,10 @@ the right env vars — nothing has to be started locally.
 
 4. In Xcode → target `App` → Signing & Capabilities: pick your team, confirm the
    bundle id is `com.narsil.museum`, and add the **Apple Pay** capability with the
-   `merchant.com.narsil.museum` merchant id. Skip this and the app still builds —
-   the payment sheet just falls back to card entry.
+   `merchant.com.narsil.museum` merchant id. The app offers Apple Pay whenever
+   `VITE_APPLE_PAY_MERCHANT_ID` is set, so either add the capability (plus the
+   Stripe Apple Pay certificate) or leave that variable unset for card entry
+   only — never one without the other. `npm run check:ios` checks this.
 
 After any web change: `npm run cap:sync`.
 

@@ -5,10 +5,11 @@ import type { Artwork } from "./types";
  * to a sized thumbnail of the original public-domain file. This keeps the mock
  * data resilient without hard-coding fragile hashed CDN paths.
  *
- * NOTE: the three "freelance" pieces reuse public-domain abstract works as
- * stand-in imagery for the future artist-posting feature. They are clearly
- * flagged `origin: "artist-original"` and attributed to sample freelance
- * artists — swap in real uploads when the Create flow is wired to storage.
+ * Only real public-domain works, under their real artists. (Sample
+ * "freelance" originals — Kandinsky and Malevich paintings credited to
+ * invented artists — were removed before launch: a share link could open
+ * them, and they misattributed real works. Member uploads come from the
+ * live catalogue.)
  */
 const wm = (file: string, width = 1000) =>
   `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(
@@ -307,58 +308,6 @@ export const artworks: Artwork[] = [
     tags: ["Gothic", "Medieval", "Fresco", "Religious"],
     category: "paintings",
     origin: "public-domain",
-  },
-
-  // ── Sample freelance artist originals (mock imagery) ────────────────
-  {
-    id: "concentric-hours",
-    title: "Concentric Hours",
-    artistId: "aurora-vane",
-    year: "2025",
-    period: "Contemporary",
-    medium: "Acrylic on canvas",
-    source: "Narsil · Artist Original",
-    image: wm(
-      "Vassily Kandinsky, 1913 - Color Study, Squares with Concentric Circles.jpg"
-    ),
-    accent: "#5a4a2a",
-    description:
-      "A grid of concentric color studies exploring how warm and cool rings vibrate against one another. Part of Aurora's ongoing series on color as a measure of time. Available as a limited canvas run.",
-    tags: ["Abstract", "Color Field", "Contemporary", "Geometric"],
-    category: "modern-art",
-    origin: "artist-original",
-  },
-  {
-    id: "field-composition",
-    title: "Field Composition",
-    artistId: "aurora-vane",
-    year: "2024",
-    period: "Contemporary",
-    medium: "Oil and acrylic on linen",
-    source: "Narsil · Artist Original",
-    image: wm("Vassily Kandinsky, 1913 - Composition 6.jpg"),
-    accent: "#3c4250",
-    description:
-      "An energetic abstract field where forms dissolve and recombine across the surface. Aurora builds the composition in translucent layers, letting earlier marks glow through the final image.",
-    tags: ["Abstract", "Expressive", "Contemporary", "Layered"],
-    category: "modern-art",
-    origin: "artist-original",
-  },
-  {
-    id: "suprematist-drift",
-    title: "Suprematist Drift",
-    artistId: "mateo-cruz",
-    year: "2025",
-    period: "Contemporary",
-    medium: "Acrylic on panel",
-    source: "Narsil · Artist Original",
-    image: wm("Kazimir Malevich - Suprematism - Google Art Project.jpg"),
-    accent: "#3a3530",
-    description:
-      "Floating geometric forms drift across an open field in Mateo's minimalist study of balance and tension. A meditation on weightlessness, negative space, and the quiet drama of pure shape.",
-    tags: ["Minimal", "Suprematism", "Contemporary", "Geometric"],
-    category: "modern-art",
-    origin: "artist-original",
   },
 ];
 

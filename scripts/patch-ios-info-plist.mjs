@@ -23,6 +23,10 @@ const infoPlistPath = join(root, "ios", "App", "App", "Info.plist");
  *   SDK's card scanner uses the camera (App Store processing demands the key,
  *   ITMS-90683). The string must describe every use (guideline 5.1.1(ii)).
  * - Encryption: only standard HTTPS, so skip the export question per upload.
+ * - Orientation: portrait only on iPhone. Capacitor's template also allows
+ *   landscape, which turns the vertical feed into a stretched sideways
+ *   layout the app was never designed for. (On iPad the app runs in a
+ *   resizable window and MobileShell keeps a portrait column there.)
  */
 const REQUIRED = {
   NSPhotoLibraryAddUsageDescription:
@@ -30,7 +34,11 @@ const REQUIRED = {
   NSCameraUsageDescription:
     "Narsil uses the camera when you take a photo for your profile or an artwork upload, and to scan your card when you pay for a print.",
   ITSAppUsesNonExemptEncryption: false,
+  UISupportedInterfaceOrientations: ["UIInterfaceOrientationPortrait"],
 };
+
+/** Deep equality for plist values (strings, booleans, arrays of strings). */
+const sameValue = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
  * Google sign-in returns to the app through this custom URL scheme (see
@@ -55,8 +63,8 @@ if (!parsed || typeof parsed !== "object") {
 
 let changed = false;
 for (const [key, value] of Object.entries(REQUIRED)) {
-  if (parsed[key] === value) continue;
-  if (parsed[key] && parsed[key] !== value) {
+  if (sameValue(parsed[key], value)) continue;
+  if (parsed[key] !== undefined) {
     console.log(`[patch-ios-info-plist] updating ${key}`);
   } else {
     console.log(`[patch-ios-info-plist] adding ${key}`);
@@ -80,8 +88,26 @@ if (!hasScheme) {
 
 if (!changed) {
   console.log("[patch-ios-info-plist] Info.plist already has required keys");
-  process.exit(0);
+} else {
+  writeFileSync(infoPlistPath, plist.build(parsed) + "\n");
+  console.log(`[patch-ios-info-plist] wrote ${infoPlistPath}`);
 }
 
-writeFileSync(infoPlistPath, plist.build(parsed) + "\n");
-console.log(`[patch-ios-info-plist] wrote ${infoPlistPath}`);
+/**
+ * iPhone only. Capacitor's template builds a universal app
+ * (TARGETED_DEVICE_FAMILY = "1,2"), which App Store Connect then treats as a
+ * native iPad app: 13-inch iPad screenshots become mandatory, and once a
+ * universal build is released iPad support can never be dropped again. The UI
+ * is designed for phones; on iPad an iPhone app runs in a resizable window.
+ */
+const pbxprojPath = join(root, "ios", "App", "App.xcodeproj", "project.pbxproj");
+if (existsSync(pbxprojPath)) {
+  const pbx = readFileSync(pbxprojPath, "utf8");
+  const next = pbx.replace(/TARGETED_DEVICE_FAMILY = "[^"]*";/g, "TARGETED_DEVICE_FAMILY = 1;");
+  if (next !== pbx) {
+    writeFileSync(pbxprojPath, next);
+    console.log("[patch-ios-info-plist] set TARGETED_DEVICE_FAMILY = 1 (iPhone only)");
+  } else {
+    console.log("[patch-ios-info-plist] project is already iPhone-only");
+  }
+}

@@ -153,13 +153,22 @@ export interface CanvasOrder {
 // `*` so the list keeps loading on a database without the `product` column.
 const ORDER_COLUMNS = "*";
 
-/** The current user's canvas orders, newest first (RLS scopes the rows). */
+/**
+ * The current user's canvas orders, newest first (RLS scopes the rows).
+ *
+ * `pending_payment` rows are left out: the backend writes one every time
+ * Acquire is tapped, before the payment sheet opens, so a cancelled or
+ * abandoned payment would otherwise show up as an order. A paid order leaves
+ * that state within seconds (finalize call or Stripe webhook). The rows stay
+ * in the table for the admin view.
+ */
 export async function fetchCanvasOrders(): Promise<CanvasOrder[]> {
   if (!supabase) return [];
   try {
     const { data, error } = await supabase
       .from("canvas_orders")
       .select(ORDER_COLUMNS)
+      .neq("status", "pending_payment")
       .order("created_at", { ascending: false });
     if (error) {
       console.warn("Supabase: order load failed.", error.message);

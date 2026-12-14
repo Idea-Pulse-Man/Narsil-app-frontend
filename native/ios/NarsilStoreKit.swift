@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import Capacitor
 import StoreKit
 
@@ -27,7 +28,8 @@ public class NarsilStoreKit: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "getProducts", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "purchase", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "restore", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "entitlements", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "entitlements", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "manageSubscriptions", returnType: CAPPluginReturnPromise)
     ]
 
     /// Listens for renewals and for purchases made outside the app (Ask to Buy
@@ -40,10 +42,14 @@ public class NarsilStoreKit: CAPPlugin, CAPBridgedPlugin {
             for await update in Transaction.updates {
                 guard let self else { return }
                 guard case .verified(let transaction) = update else { continue }
+                // Retained until JavaScript listens: at a cold start, StoreKit
+                // replays pending transactions (an Ask to Buy approved while
+                // the app was closed) before the web view has registered its
+                // listener, and the event would otherwise be dropped.
                 self.notifyListeners("transactionUpdated", data: [
                     "jws": update.jwsRepresentation,
                     "productId": transaction.productID
-                ])
+                ], retainUntilConsumed: true)
                 await transaction.finish()
             }
         }
@@ -172,7 +178,9 @@ public class NarsilStoreKit: CAPPlugin, CAPBridgedPlugin {
                 case .pending:
                     // Ask to Buy / SCA. Approval arrives later on
                     // `Transaction.updates`, which `load()` is listening to.
-                    call.resolve(["cancelled": true, "transaction": NSNull()])
+                    // Reported separately so the paywall can say so instead
+                    // of silently treating it as a cancel.
+                    call.resolve(["cancelled": false, "pending": true, "transaction": NSNull()])
 
                 @unknown default:
                     call.resolve(["cancelled": true, "transaction": NSNull()])
@@ -209,6 +217,29 @@ public class NarsilStoreKit: CAPPlugin, CAPBridgedPlugin {
         Task {
             let transactions = await Self.currentAutoRenewables()
             call.resolve(["transactions": transactions])
+        }
+    }
+
+    // MARK: - manageSubscriptions
+
+    /// Apple's own "Manage subscriptions" sheet, inside the app (iOS 15+).
+    /// Unlike a link to the App Store's subscriptions page, it also lists
+    /// sandbox subscriptions — the ones TestFlight testers and App Review buy.
+    @objc func manageSubscriptions(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            guard let scene = self.bridge?.viewController?.view.window?.windowScene else {
+                call.reject("There is no window to show subscriptions in.", "UNAVAILABLE")
+                return
+            }
+            do {
+                try await AppStore.showManageSubscriptions(in: scene)
+                call.resolve()
+            } catch {
+                call.reject(
+                    "Could not open subscription management: \(error.localizedDescription)",
+                    "FAILED"
+                )
+            }
         }
     }
 

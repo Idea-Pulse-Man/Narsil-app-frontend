@@ -22,6 +22,7 @@ import { App } from "@capacitor/app";
 import { Browser } from "@capacitor/browser";
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { supabase, IS_NATIVE as isNative } from "./supabase";
+import { waitForGuestSession } from "./userData";
 
 export type OAuthProvider = "google" | "apple";
 
@@ -67,7 +68,9 @@ function ensureClient() {
 
 /** Sign in with an existing email + password. */
 export async function signInWithEmail(email: string, password: string) {
-  return ensureClient().auth.signInWithPassword({ email, password });
+  const client = ensureClient();
+  await waitForGuestSession();
+  return client.auth.signInWithPassword({ email, password });
 }
 
 /**
@@ -83,6 +86,8 @@ export async function signUpWithEmail(
 ) {
   const client = ensureClient();
   const metadata = fullName?.trim() ? { full_name: fullName.trim() } : undefined;
+  // Upgrading the guest in place needs the guest session to exist first.
+  await waitForGuestSession();
   const { data } = await client.auth.getSession();
   if (data.session?.user?.is_anonymous) {
     return client.auth.updateUser({ email, password, data: metadata });
@@ -124,6 +129,9 @@ export async function signInWithApple(): Promise<{ completed: boolean }> {
     throw new Error("Sign in with Apple didn't complete. Please try again.");
   }
 
+  // A launch-time guest sign-in still in flight would land after this one
+  // and replace the member's session with a new guest.
+  await waitForGuestSession();
   const { error } = await client.auth.signInWithIdToken({
     provider: "apple",
     token: result.idToken,
@@ -170,9 +178,15 @@ export async function signInWithProvider(provider: OAuthProvider) {
   }
 }
 
-/** Sign the user out (returns them to an anonymous/guest state on next load). */
+/**
+ * Sign the user out (returns them to an anonymous/guest state on next load).
+ * Offline, the server-side sign-out fails and supabase-js then keeps the
+ * session; drop it locally anyway, or "Signed out" would be untrue.
+ */
 export async function signOut() {
-  await supabase?.auth.signOut();
+  if (!supabase) return;
+  const { error } = await supabase.auth.signOut();
+  if (error) await supabase.auth.signOut({ scope: "local" });
 }
 
 /**
@@ -232,7 +246,9 @@ export function initNativeAuthListener() {
       const parsed = new URL(url);
       const code = parsed.searchParams.get("code");
       if (code) {
-        await client.auth.exchangeCodeForSession(code);
+        await waitForGuestSession();
+        const { error } = await client.auth.exchangeCodeForSession(code);
+        if (error) console.warn("Auth: OAuth code exchange failed.", error.message);
       }
     } catch (err) {
       console.warn("Auth: failed to complete OAuth redirect.", err);

@@ -1,10 +1,12 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { BoardRow, LevelBoard } from "@/lib/quizRemote";
 import { levelTitle } from "@/lib/quiz";
 import { scrollPalette, type ScrollInk } from "@/lib/quiz/scrolls";
 import { useAppState } from "./AppState";
 import PersonLevelFrame from "./PersonLevelFrame";
 import { HallCard } from "./HallCards";
+import MemberActionsSheet, { type MemberTarget } from "./MemberActionsSheet";
+import { MoreIcon } from "./Icons";
 
 /** Rows visible before the Hall scrolls internally. */
 const HALL_VISIBLE_ROWS = 4;
@@ -80,10 +82,14 @@ export function BoardRows({
 }) {
   const nodes: ReactNode[] = [];
   const { muted, strong, youRow, peerRow } = scrollPalette(ink);
+  // Report / Block for other members' names and photos (App Review 1.2).
+  const [actionsFor, setActionsFor] = useState<MemberTarget | null>(null);
+  const [blockedIds, setBlockedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const visibleRows = rows.filter((row) => row.isYou || !blockedIds.has(row.userId));
 
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i];
-    const prev = rows[i - 1];
+  for (let i = 0; i < visibleRows.length; i++) {
+    const row = visibleRows[i];
+    const prev = visibleRows[i - 1];
     if (prev && row.rank > prev.rank + 1) {
       nodes.push(
         <div
@@ -125,13 +131,35 @@ export function BoardRows({
         >
           {row.points.toLocaleString()}
         </span>
+        {!row.isYou && (
+          <button
+            type="button"
+            onClick={() => setActionsFor({ userId: row.userId, name: row.displayName })}
+            aria-label={`Report or block ${row.displayName}`}
+            className={`-mr-1 shrink-0 rounded-full p-1.5 ${muted}`}
+          >
+            <MoreIcon className="h-4 w-4" />
+          </button>
+        )}
       </div>,
     );
   }
 
-  const list = <div className={dense ? "space-y-1.5" : "space-y-2"}>{nodes}</div>;
+  const sheet = (
+    <MemberActionsSheet
+      member={actionsFor}
+      onClose={() => setActionsFor(null)}
+      onBlocked={(userId) => setBlockedIds((prev) => new Set(prev).add(userId))}
+    />
+  );
+  const list = (
+    <div className={dense ? "space-y-1.5" : "space-y-2"}>
+      {nodes}
+      {sheet}
+    </div>
+  );
   if (dense) return list;
-  if (!scrollable || rows.length <= HALL_VISIBLE_ROWS) {
+  if (!scrollable || visibleRows.length <= HALL_VISIBLE_ROWS) {
     return <div className="mt-3">{list}</div>;
   }
 

@@ -303,7 +303,11 @@ export default function ArtDiscussion({
             onDragEnd={(_, info) => {
               if (info.offset.y > 120 || info.velocity.y > 500) onClose();
             }}
-            className="absolute inset-x-0 bottom-0 z-50 flex max-h-[80%] flex-col rounded-t-[28px] border-t border-white/10 bg-ink-soft/95 text-white shadow-placard backdrop-blur-2xl"
+            className={`absolute inset-x-0 bottom-0 z-50 flex max-h-[80%] flex-col rounded-t-[28px] border-t border-white/10 bg-ink-soft/95 text-white shadow-placard backdrop-blur-2xl ${
+              // A short thread is smaller than the report menu; grow so the
+              // menu opens inside the sheet instead of spilling over its top.
+              menu ? "min-h-[min(80%,30rem)]" : ""
+            }`}
           >
             <div className="flex flex-col items-center pb-1 pt-3">
               <div className="h-1.5 w-11 rounded-full bg-white/15" />
