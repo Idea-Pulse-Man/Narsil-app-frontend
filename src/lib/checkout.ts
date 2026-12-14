@@ -14,7 +14,14 @@ import { ngrokFetch } from "./ngrok";
 import { supabase } from "./supabase";
 import { ensureSession } from "./userData";
 
-const STRIPE_KEY = import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY as
+/**
+ * Fallback only. The backend sends the publishable key with every
+ * PaymentIntent (`CheckoutIntent.publishableKey`), always the one matching the
+ * secret key that created it, so test ↔ live is switched on the server
+ * without a new app build. This baked-in key is used only when the server
+ * sends none (STRIPE_PUBLISHABLE_KEY unset there).
+ */
+const BUILT_IN_STRIPE_KEY = import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY as
   | string
   | undefined;
 
@@ -30,15 +37,22 @@ const APPLE_PAY_MERCHANT_ID = import.meta.env
 /** True inside the packaged iOS/Android app (WebView), false in a browser. */
 export const IS_NATIVE = Capacitor.isNativePlatform();
 
-export const PAYMENTS_ENABLED = Boolean(STRIPE_KEY);
+/** The publishable key to pay a given intent with. */
+export function stripeKeyFor(intent: { publishableKey?: string }): string | undefined {
+  return intent.publishableKey || BUILT_IN_STRIPE_KEY || undefined;
+}
 
-let stripePromise: Promise<Stripe | null> | null = null;
+const stripeByKey = new Map<string, Promise<Stripe | null>>();
 
-/** Shared Stripe.js instance (loaded once per session). Web path only. */
-export function getStripe(): Promise<Stripe | null> {
-  if (!STRIPE_KEY) return Promise.resolve(null);
-  if (!stripePromise) stripePromise = loadStripe(STRIPE_KEY);
-  return stripePromise;
+/** Stripe.js for a publishable key (loaded once per key). Web path only. */
+export function getStripe(publishableKey: string | undefined): Promise<Stripe | null> {
+  if (!publishableKey) return Promise.resolve(null);
+  let promise = stripeByKey.get(publishableKey);
+  if (!promise) {
+    promise = loadStripe(publishableKey);
+    stripeByKey.set(publishableKey, promise);
+  }
+  return promise;
 }
 
 // ── Native payment sheet (Apple Pay + card) ────────────────────────────────
@@ -50,16 +64,25 @@ export function getStripe(): Promise<Stripe | null> {
 
 export type NativePayResult = "completed" | "canceled" | "failed";
 
-let nativeInit: Promise<void> | null = null;
+let nativeInit: { key: string; ready: Promise<void> } | null = null;
 
-/** Initialise the native Stripe SDK once per session with the publishable key. */
-async function initNativeStripe(): Promise<void> {
-  if (!STRIPE_KEY) throw new Error("Payments aren't configured.");
-  if (!nativeInit) {
-    const { Stripe } = await import("@capacitor-community/stripe");
-    nativeInit = Stripe.initialize({ publishableKey: STRIPE_KEY });
+/**
+ * Initialise the native Stripe SDK with the intent's publishable key (again
+ * only if the server switched keys, e.g. test → live, during the session).
+ */
+async function initNativeStripe(publishableKey: string | undefined): Promise<void> {
+  if (!publishableKey) {
+    throw new Error("Payments aren't available right now. Please try again later.");
   }
-  return nativeInit;
+  if (!nativeInit || nativeInit.key !== publishableKey) {
+    const { Stripe } = await import("@capacitor-community/stripe");
+    const ready = Stripe.initialize({ publishableKey });
+    nativeInit = { key: publishableKey, ready };
+    ready.catch(() => {
+      if (nativeInit?.ready === ready) nativeInit = null;
+    });
+  }
+  return nativeInit.ready;
 }
 
 /**
@@ -69,11 +92,12 @@ async function initNativeStripe(): Promise<void> {
  */
 export async function payWithNativeSheet(
   clientSecret: string,
+  publishableKey: string | undefined,
 ): Promise<NativePayResult> {
   const { Stripe, PaymentSheetEventsEnum } = await import(
     "@capacitor-community/stripe"
   );
-  await initNativeStripe();
+  await initNativeStripe(publishableKey);
 
   await Stripe.createPaymentSheet({
     paymentIntentClientSecret: clientSecret,
@@ -101,6 +125,8 @@ export interface CheckoutIntent {
   listPrice: number;
   /** Always 0 — canvas is full price for everyone. */
   discountPct: number;
+  /** Publishable key matching the server's secret key; see BUILT_IN_STRIPE_KEY. */
+  publishableKey?: string;
 }
 
 export interface OrderStatus {

@@ -47,13 +47,14 @@ if (!bundle.includes(apiHost)) {
 if (!/https:\/\/[a-z0-9]+\.supabase\.co/.test(bundle)) {
   problems.push("No Supabase URL in the bundle. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.");
 }
-if (!bundle.includes("pk_live_")) {
-  problems.push(
-    bundle.includes("pk_test_")
-      ? "The Stripe key is a TEST key (pk_test_…). Set the live VITE_STRIPE_PUBLISHABLE_KEY."
-      : "No Stripe publishable key in the bundle. Set VITE_STRIPE_PUBLISHABLE_KEY (pk_live_…).",
-  );
-}
+// The Stripe publishable key now comes from the backend with each payment
+// (STRIPE_PUBLISHABLE_KEY in its .env), so test ↔ live is switched on the
+// server. The key in this bundle is only a fallback — not a blocker.
+const stripeNote = bundle.includes("pk_live_")
+  ? "fallback Stripe key: live"
+  : bundle.includes("pk_test_")
+    ? "fallback Stripe key: TEST — set STRIPE_PUBLISHABLE_KEY on the server before launch"
+    : "no fallback Stripe key — the server's STRIPE_PUBLISHABLE_KEY must be set";
 
 if (problems.length > 0) {
   console.error("\n[verify-native-build] This build is not ready for the App Store:\n");
@@ -65,4 +66,4 @@ if (problems.length > 0) {
   process.exit(1);
 }
 
-console.log(`[verify-native-build] OK — API ${apiHost}, Supabase and live Stripe key present`);
+console.log(`[verify-native-build] OK — API ${apiHost} and Supabase present; ${stripeNote}`);

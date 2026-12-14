@@ -25,9 +25,9 @@ import { fetchAddresses, createAddress, type Address } from "@/lib/orders";
 import { addressProblem, normalizeAddress } from "@/lib/address";
 import { SHIPPING_COUNTRIES, SHIPPING_COUNTRY, subdivisionsFor } from "@/lib/countries";
 import {
-  PAYMENTS_ENABLED,
   IS_NATIVE,
   getStripe,
+  stripeKeyFor,
   createPaymentIntent,
   finalizeOrder,
   payWithNativeSheet,
@@ -159,10 +159,8 @@ export default function CanvasPurchaseSheet({
   const handleContinue = async () => {
     if (!artwork) return;
     // No sign-in gate: guests can buy a print (App Review 5.1.1(v)).
-    if (!PAYMENTS_ENABLED) {
-      showToast("Payments aren't available yet", "error");
-      return;
-    }
+    // Whether payments are configured is the server's answer now (it sends
+    // the Stripe key with the intent), not something the build decides.
     if (placingRef.current) return;
     placingRef.current = true;
     setPlacing(true);
@@ -612,7 +610,7 @@ export default function CanvasPurchaseSheet({
                     />
                   ) : (
                     <Elements
-                      stripe={getStripe()}
+                      stripe={getStripe(stripeKeyFor(intent))}
                       options={{
                         clientSecret: intent.clientSecret,
                         appearance: STRIPE_APPEARANCE,
@@ -750,7 +748,7 @@ function NativePaymentForm({
   const handlePay = async () => {
     setPaying(true);
     try {
-      const result = await payWithNativeSheet(intent.clientSecret);
+      const result = await payWithNativeSheet(intent.clientSecret, stripeKeyFor(intent));
       if (result === "completed") {
         onPaid();
       } else if (result === "failed") {
