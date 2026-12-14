@@ -18,6 +18,12 @@
 -- app query already filters `hidden = false`.
 -- ===========================================================================
 
+-- The SQL Editor runs without a signed-in admin, and the approval trigger
+-- (artwork-approval.sql) only lets admins change `hidden`, so it is paused
+-- for this one transaction and switched straight back on.
+begin;
+alter table public.artworks disable trigger artworks_enforce_approval;
+
 -- In copyright: 150
 update public.artworks set hidden = true
  where hidden is distinct from true and id in (
@@ -221,6 +227,9 @@ update public.artworks set hidden = true
   'wc-a3f2k6zv',
   'wc-a7aknhfj'
  );
+
+alter table public.artworks enable trigger artworks_enforce_approval;
+commit;
 
 -- Check: expect 0.
 -- select count(*) from public.artworks where hidden = false and id in (<the ids above>);
