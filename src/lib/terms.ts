@@ -32,7 +32,7 @@ The Explorer's Guild is an auto-renewing subscription sold through Apple's App S
 App Store purchases are also governed by Apple's Licensed Application End User License Agreement: https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
 
 6. Prints
-Canvas and poster prints are paid by card or Apple Pay through Stripe, and your card is charged when you place the order. Prices include shipping. Prints are made to order and ship within the United States only. If a print arrives damaged or wrong, contact us and we will work with you to put it right.
+Canvas and poster prints are paid by card through Stripe (Apple Pay where available), and your card is charged when you place the order. Prices include shipping. Prints are made to order and ship within the United States only. If a print arrives damaged or wrong, contact us and we will work with you to put it right.
 
 7. No warranty
 Narsil is provided "as is". We make no warranties about the accuracy of artwork information, descriptions or availability.
